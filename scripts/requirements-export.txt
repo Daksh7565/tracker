@@ -1,0 +1,5 @@
+# Only for exporting the YOLO11 models to ONNX (plan step 1).
+# Installed into the worker's .venv on the laptop; never needed at runtime.
+# Heavy: pulls in PyTorch (CPU build on Windows).
+ultralytics>=8.3
+onnx>=1.16

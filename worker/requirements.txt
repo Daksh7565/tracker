@@ -1,0 +1,10 @@
+# Worker runtime (laptop / CPU).
+# On Colab, install onnxruntime-gpu instead of onnxruntime and openvino.
+numpy>=1.26
+opencv-python>=4.10
+onnxruntime>=1.20
+openvino>=2024.6
+scipy>=1.13
+pyyaml>=6.0
+websockets>=13.0
+pytest>=8.0

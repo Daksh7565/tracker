@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets: only the .env.example templates are committed
+.env
+.env.*
+!.env.example
+
+# Model files (re-created by scripts/export_models.py)
+weights/
+*.onnx
+*.pt
+
+# Test videos and run outputs (large). The list of sources is committed.
+samples/*
+!samples/SOURCES.md
+outputs/
+
+# Frontend
+node_modules/
+.next/
+frontend/out/
+
+# Notebooks and OS files
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db

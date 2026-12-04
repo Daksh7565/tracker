@@ -1,0 +1,44 @@
+# Worker settings. Starting values from docs/ARCHITECTURE.md section 5.
+# Tuned on test clips in plan step 8. Paths are relative to the worker/ folder.
+
+device: auto              # auto | cuda | openvino | cpu
+
+models:
+  pose:
+    path: weights/yolo11m-pose.onnx   # n or s on the laptop CPU
+    input_size: 640
+    min_confidence: 0.25
+  detect:
+    path: weights/yolo11m.onnx
+    input_size: 640
+    min_confidence: 0.25
+    every_n_frames: 2
+    classes: [cell phone, laptop, keyboard, mouse, tv]   # COCO names; "tv" = monitor
+
+pipeline:
+  process_fps: 10
+  preview_fps: 5
+  preview_width_px: 640
+
+tracker:                  # ByteTrack; tuned in plan step 2
+  high_confidence: 0.5    # first matching pass
+  low_confidence: 0.1     # second pass, keeps half-hidden people
+  new_track_confidence: 0.6
+  min_match_iou: 0.2
+  grace_seconds: 5        # unseen longer than this -> away
+
+activity:
+  window_seconds: 3       # rolling window for smoothing
+  dwell_seconds: 3        # a new state must hold this long
+  phone_dwell_seconds: 2
+
+faces:
+  collect_seconds: 10     # look for good faces in a new track's first 10 s
+  faces_per_track: 5
+  match_min_cosine: 0.363 # OpenCV's suggested SFace threshold
+  match_min_margin: 0.05  # best match must beat the second best by this much
+  gallery_max_per_person: 10
+
+connection:
+  heartbeat_seconds: 5
+  reconnect_max_wait_seconds: 30

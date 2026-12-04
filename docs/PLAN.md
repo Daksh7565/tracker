@@ -1,0 +1,89 @@
+# Phase 1 Build Plan
+
+**Goal:** the full flow works on office video files, then gets deployed. An admin clicks Start on a camera and sees live boxes and timers. They can switch cameras, and the dashboard shows each person's working, phone, idle and away time.
+
+Design details are in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+**How we work:** each step ends with a short demo and a note of what was tested and what wasn't. You review it, then commit; I don't commit or push. Secrets (the Neon connection string, tokens) go into `.env` files that you fill in yourself. I never need to see them.
+
+## Folder layout
+
+```
+Computer vision/
+├── docs/        ARCHITECTURE.md, PLAN.md
+├── worker/      models, tracker, activity rules, face re-ID, service, config.yaml
+├── backend/     FastAPI app, database models, migrations
+├── frontend/    Next.js dashboard
+├── notebooks/   colab_worker.ipynb
+├── scripts/     export_models.py, benchmark.py, run_offline.py
+└── samples/     test videos (not committed)
+```
+
+## Steps
+
+### Step 0: Setup
+
+- **You:** install Python 3.12 (I'll give the exact commands). Create a Neon project with `main` and `dev` branches, and create a Render account.
+- **Me:** the folder layout, Python environments, `.gitignore` and `.env.example` files. I'll also find 3–5 free stock office clips; if the site blocks automated downloads, I'll send you the links instead.
+- **Done when:** `python --version` prints 3.12 and both Python environments install cleanly.
+
+### Step 1: Models and speed test
+
+- Export YOLO11-pose and YOLO11 detect (sizes n, s and m) to ONNX.
+- Write our own ONNX runners: resize the frame, run the model, remove duplicate boxes (NMS) and read the body points.
+- Measure speed on the laptop CPU and on a Colab T4 GPU.
+- **Done when:** boxes and body points look right on a stock clip, and we have a speed table for each model size and device.
+
+### Step 2: Tracker
+
+- Build ByteTrack: Kalman filter, Hungarian matching, the second matching pass, and boxes moved by prediction alone on skipped frames.
+- **Done when:** on a stock clip, people keep their IDs through short occlusions, and we've counted how often IDs switch.
+
+### Step 3: Activity engine (offline)
+
+- Build the features, rules, smoother and timers, all using video time.
+- Add `run_offline.py`: a video goes in, and an annotated video plus a CSV of segments come out.
+- **Done when:** watched side by side with the stock clips, the segments look right.
+
+### Step 4: Face re-ID
+
+- Build the head crop, YuNet, SFace, a face quality score, matching against away people, and the "Unidentified" bucket. The gallery is saved to a local file for now.
+- **Done when:** in a clip where someone leaves and comes back, they get the same Person N.
+
+### Step 5: Backend
+
+- Set up the database tables and migrations on the Neon `dev` branch.
+- Build the admin login, the worker WebSocket, idempotent segment saving, the dashboard REST API, and the live relay to browsers.
+- **Done when:** tests pass, and a fake-worker script can start a session and save segments.
+
+### Step 6: Worker service and Colab
+
+- Wrap steps 1–4 in a service that connects out to the backend. It handles start, stop and switch, heartbeats, buffering and reconnecting.
+- Write a Colab notebook that installs and runs the worker, reading videos from Google Drive.
+- **Done when:** start and stop through the API work end to end, with the worker on Colab.
+
+### Step 7: Dashboard
+
+- Build the pages: Login, Live, People, Person detail, Overview, Cameras, and the "Coming soon" pages.
+- **Done when,** all on the laptop: clicking Start shows the live preview and timers, switching cameras works, and people and totals appear correctly.
+
+### Step 8: Test on your office clips
+
+- **You:** gather the clips, and hand-label about 10 minutes of them in a simple CSV (person, state, from, to). I'll give you a template.
+- **Me:** tune the thresholds, then measure accuracy per state, the re-ID success rate and speed against your labels.
+- **Done when:** a short results report exists, and we've used it to pick the phase 2 model.
+
+### Step 9: Deploy
+
+- Set up the Neon `main` branch, the Render Web Service (backend) and Static Site (frontend), and the environment variables. Point the worker at the deployed URL.
+- **Done when:** the step 7 flow works on the Render URLs.
+
+## What I need from you
+
+| When | What |
+|---|---|
+| Step 0 | Python 3.12 installed; Neon and Render accounts |
+| Step 5 | The Neon `dev` connection string pasted into `backend/.env` |
+| Step 6 | A Google account for Colab and a Drive folder for the videos |
+| Step 8 | Your office clips and about 10 minutes of hand labels |
+| Step 9 | Environment variables added in Render |
