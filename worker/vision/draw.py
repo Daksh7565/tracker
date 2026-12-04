@@ -41,6 +41,42 @@ def draw_pose(img: np.ndarray, dets: Detections, min_visibility: float = 0.5) ->
     return img
 
 
+_ID_COLOURS = (
+    (80, 200, 80), (255, 160, 40), (60, 140, 255), (220, 80, 220), (40, 220, 220),
+    (160, 120, 255), (90, 180, 140), (240, 220, 60), (120, 90, 200), (200, 140, 100),
+)  # fmt: skip
+
+
+def id_colour(track_id: int) -> tuple[int, int, int]:
+    return _ID_COLOURS[(track_id - 1) % len(_ID_COLOURS)]
+
+
+def _skeleton(img: np.ndarray, kpts: np.ndarray, colour: tuple[int, int, int], min_visibility: float) -> None:
+    visible = kpts[:, 2] >= min_visibility
+    for a, b in SKELETON:
+        if visible[a] and visible[b]:
+            cv2.line(img, tuple(kpts[a, :2].astype(int)), tuple(kpts[b, :2].astype(int)), colour, 2, cv2.LINE_AA)
+    for (x, y, _), v in zip(kpts, visible):
+        if v:
+            cv2.circle(img, (int(x), int(y)), 4, colour, -1, cv2.LINE_AA)
+
+
+def draw_tracks(img: np.ndarray, tracks, lost=(), min_visibility: float = 0.5) -> np.ndarray:
+    """Confirmed tracks in their ID colour; lost tracks as a thin grey box where they wait."""
+    for tr in lost:
+        x1, y1, x2, y2 = tr.box.astype(int)
+        cv2.rectangle(img, (x1, y1), (x2, y2), (150, 150, 150), 1)
+        _label(img, f"ID {tr.track_id} lost", x1, y1, (150, 150, 150))
+    for tr in tracks:
+        colour = id_colour(tr.track_id)
+        x1, y1, x2, y2 = tr.box.astype(int)
+        cv2.rectangle(img, (x1, y1), (x2, y2), colour, 3)
+        if tr.keypoints is not None:
+            _skeleton(img, tr.keypoints, colour, min_visibility)
+        _label(img, f"ID {tr.track_id}", x1, y1, colour)
+    return img
+
+
 def draw_objects(img: np.ndarray, dets: Detections) -> np.ndarray:
     for box, score, cls in zip(dets.boxes, dets.scores, dets.class_ids):
         x1, y1, x2, y2 = box.astype(int)

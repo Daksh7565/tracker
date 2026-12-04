@@ -1,6 +1,6 @@
 # Step 1 results: models and speed
 
-Tested 2026-12-04 on the development laptop (Intel i5-1245U, Intel UHD Graphics, 16 GB RAM), on battery power. Colab GPU numbers are still to come (see the end).
+Tested 2026-12-04 on the development laptop (Intel i5-1245U, Intel UHD Graphics, 16 GB RAM, on battery) and on a Colab Tesla T4.
 
 **Summary:** our ONNX pipeline gives the same results as Ultralytics. The laptop's Intel GPU runs the `s` models at about 16 fps, above the 10 fps target. Phones need the `s` model or larger, and overhead camera angles hide phones.
 
@@ -56,7 +56,23 @@ Full pipeline = pose model every frame + object model every 2nd frame. Medians o
 - Use at least 1080p.
 - If distant desks still matter, run the model at a larger input size (960 or 1280 px), at a speed cost.
 
+## 5. Speed on a Colab Tesla T4 (ONNX Runtime + CUDA, FP32)
+
+Same clip and method as section 3, run with `notebooks/colab_benchmark.ipynb`.
+
+| Size | Pose model | Object model | Full pipeline | Meets 10 fps |
+|---|---|---|---|---|
+| n | 10.2 ms | 9.4 ms | 67 fps | yes |
+| s | 13.4 ms | 13.5 ms | 50 fps | yes |
+| m | 27.8 ms | 28.0 ms | **24 fps** | yes |
+| l | 34.1 ms | 33.8 ms | 20 fps | yes |
+| x | 64.4 ms | 63.7 ms | 10 fps | just |
+
+- With `m`, the T4 is about 4× the laptop's Intel GPU.
+- `l` still leaves room to spare, so it is an option if `m` turns out not accurate enough in step 8.
+- These are FP32 numbers. TensorRT or FP16 would be faster still, but no size needs it.
+
 ## Not done yet
 
-- **Colab T4 speed and check.** Push this step to GitHub, then run `notebooks/colab_benchmark.ipynb`.
+- **The GPU accuracy check.** The output of the notebook's `check_models` cell on CUDA hasn't been reviewed yet.
 - **Laptop on the charger.** Re-run with `worker\.venv\Scripts\python scripts\benchmark.py --label laptop-on-charger`.

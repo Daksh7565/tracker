@@ -8,7 +8,7 @@ backend: auto             # auto | ort-cuda | ort-cpu | ov-cpu | ov-gpu
 models:
   pose:
     path: weights/yolo11m-pose.onnx
-    min_confidence: 0.25
+    min_confidence: 0.1   # low on purpose: the tracker's second pass uses 0.1-0.5 boxes
     nms_iou: 0.7
   detect:
     path: weights/yolo11m.onnx
@@ -25,8 +25,11 @@ pipeline:
 tracker:                  # ByteTrack; tuned in plan step 2
   high_confidence: 0.5    # first matching pass
   low_confidence: 0.1     # second pass, keeps half-hidden people
-  new_track_confidence: 0.6
-  min_match_iou: 0.2
+  new_track_confidence: 0.5   # 0.5 vs 0.6 made no difference on test clips; 0.5 starts tracks sooner
+  min_match_iou: 0.2      # first pass
+  low_match_iou: 0.5      # second pass: low-confidence boxes must overlap more
+  tentative_match_iou: 0.3
+  confirm_hits: 2         # a new person must be seen twice before getting an ID
   grace_seconds: 5        # unseen longer than this -> away
 
 activity:

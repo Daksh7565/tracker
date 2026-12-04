@@ -42,3 +42,11 @@ worker\.venv\Scripts\python -m pytest worker\tests
 ```
 
 GPU numbers: open `notebooks/colab_benchmark.ipynb` in Colab and run all.
+
+## Tracking (plan step 2)
+
+```powershell
+worker\.venv\Scripts\python scripts\run_tracking.py            # annotated videos + summary -> outputs\track\
+```
+
+Results of each step are in `docs/results/`.

@@ -34,16 +34,18 @@ Computer vision/
 - Write our own ONNX runners: resize the frame, run the model, remove duplicate boxes (NMS) and read the body points.
 - Measure speed on the laptop CPU and on a Colab T4 GPU.
 - **Done when:** boxes and body points look right on a stock clip, and we have a speed table for each model size and device.
-- **Status: laptop part done 2026-12-04; Colab T4 run pending.** Results are in [results/step1-models.md](results/step1-models.md).
+- **Status: done 2026-12-04.** Results are in [results/step1-models.md](results/step1-models.md).
 
 ### Step 2: Tracker
 
 - Build ByteTrack: Kalman filter, Hungarian matching, the second matching pass, and boxes moved by prediction alone on skipped frames.
 - **Done when:** on a stock clip, people keep their IDs through short occlusions, and we've counted how often IDs switch.
+- **Status: done 2026-12-04.** Results are in [results/step2-tracking.md](results/step2-tracking.md). No ID swaps seen; two kinds of false person are carried into step 3.
 
 ### Step 3: Activity engine (offline)
 
 - Build the features, rules, smoother and timers, all using video time.
+- Add two filters found in step 2: drop "people" inside a monitor or laptop screen, and treat low-score tracks that never move as ghosts (e.g. a jacket on a chair).
 - Add `run_offline.py`: a video goes in, and an annotated video plus a CSV of segments come out.
 - **Done when:** watched side by side with the stock clips, the segments look right.
 
