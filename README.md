@@ -19,14 +19,26 @@ Watches an office camera, works out whether each person is working, on their pho
 
 ## Setup (Windows, PowerShell, from this folder)
 
-Needs Python 3.12 and Node.js.
+Needs Python 3.13 (Colab runs 3.12; the code stays compatible with both) and Node.js.
 
 ```powershell
-py -3.12 -m venv worker\.venv
+py -3.13 -m venv worker\.venv
 worker\.venv\Scripts\python -m pip install -r worker\requirements.txt -r scripts\requirements-export.txt
+worker\.venv\Scripts\python -m pip install -e worker
 
-py -3.12 -m venv backend\.venv
+py -3.13 -m venv backend\.venv
 backend\.venv\Scripts\python -m pip install -r backend\requirements.txt
 ```
 
 Then copy `worker\.env.example` to `worker\.env` and `backend\.env.example` to `backend\.env`, and fill them in.
+
+## Models (plan step 1)
+
+```powershell
+worker\.venv\Scripts\python scripts\export_models.py      # YOLO11 n/s/m -> worker\weights\*.onnx
+worker\.venv\Scripts\python scripts\check_models.py --size m --backend ov-cpu   # our pipeline vs Ultralytics
+worker\.venv\Scripts\python scripts\benchmark.py --label laptop                 # speed table -> outputs\
+worker\.venv\Scripts\python -m pytest worker\tests
+```
+
+GPU numbers: open `notebooks/colab_benchmark.ipynb` in Colab and run all.

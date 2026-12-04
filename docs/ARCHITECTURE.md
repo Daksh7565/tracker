@@ -58,7 +58,7 @@ The system watches one camera at a time, finds each person, and decides every mo
 | Video source | Google Drive (phase 1) | Each video file is one "camera". Later: office cameras over RTSP. |
 | Worker | Colab GPU now; Modal or Vast.ai when live; laptop CPU as fallback | Reads the video, runs the models, tracks people, decides activity, recognises faces, sends results. |
 | Backend | Render Web Service | Admin login, REST API for the dashboard, WebSocket hub between the worker and browsers. The only part that writes to the database. |
-| Database | Neon Postgres | Cameras, sessions, people, face fingerprints, activity segments. `dev` branch for local work, `main` for deployed. |
+| Database | Neon Postgres | Cameras, sessions, people, face fingerprints, activity segments. `dev` branch for local work, `production` for deployed. Region: AWS US East 2 (Ohio), so Render services go in Ohio too. |
 | Frontend | Render Static Site | The dashboard. |
 
 **Key decisions**
@@ -72,12 +72,12 @@ The system watches one camera at a time, finds each person, and decides every mo
 
 | Layer | Choice | Why |
 |---|---|---|
-| Languages | Python 3.12 (worker, backend), TypeScript (frontend) | One language for all the vision and server code |
+| Languages | Python 3.13 locally, 3.12 on Colab (worker, backend), TypeScript (frontend) | One language for all the vision and server code |
 | Video input | OpenCV `VideoCapture` | Reads files now and RTSP cameras later with the same code |
 | People + body points | YOLO11-pose (Ultralytics), exported to ONNX | 17 body points per person in one pass |
 | Objects | YOLO11 detect (COCO classes), exported to ONNX | Phone, laptop, keyboard, mouse, monitor |
-| Model runtime | ONNX Runtime: CUDA on Colab, OpenVINO on the laptop | Same model files everywhere; Ultralytics is used only to export |
-| Model size | `m` on GPU, `n` or `s` on CPU | One setting in the config file |
+| Model runtime | ONNX Runtime with CUDA on NVIDIA GPUs; OpenVINO on the laptop's Intel GPU; ONNX Runtime as the CPU fallback | Same model files everywhere; Ultralytics is used only to export. Order measured in [step 1](results/step1-models.md) |
+| Model size | `m` on an NVIDIA GPU, `s` on the laptop's Intel GPU; never `n`, which misses phones | One setting in the config file |
 | Tracker | ByteTrack, our own code: Kalman filter + Hungarian matching (SciPy) | Stable IDs through short occlusions; we control skipped frames and the re-ID hooks |
 | Face finding + alignment | YuNet (OpenCV Zoo) | Small, fast, free licence |
 | Face fingerprint | SFace (OpenCV Zoo): 128 numbers per face, compared by cosine similarity | Small, fast, free licence |
@@ -237,6 +237,7 @@ Writes are **idempotent**: the worker gives each segment its own ID, so a segmen
 
 | Risk | Effect | Plan |
 |---|---|---|
+| Cameras looking straight down | Phones hidden by head and hands; rough body points (seen in step 1) | Mount cameras at an angle (front or side, head height to 45° down), at least 1080p |
 | Faces too small or turned away | Re-ID fails, so more time is "Unidentified" | Measure on our clips. Phase 2 fallback: re-ID by body and clothing (OSNet) |
 | Small or hidden phones | Phone time is missed | Measure. Phase 2: fine-tune on phone-in-hand images |
 | Unclear activities (reading paper, thinking, a work call) | Wrong label | Phase 2: a vision-language model checks unclear cases |

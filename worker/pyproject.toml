@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "office-tracker-worker"
+version = "0.1.0"
+description = "Vision worker: detection, pose, tracking, activity and face re-ID"
+requires-python = ">=3.11"
+# Dependencies live in requirements.txt (laptop) and the Colab notebook (GPU),
+# because the two need different ONNX Runtime packages.
+
+[tool.setuptools.packages.find]
+include = ["vision*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

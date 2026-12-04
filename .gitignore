@@ -1,9 +1,11 @@
 # Python
 __pycache__/
 *.py[cod]
+*.egg-info/
 .venv/
 .pytest_cache/
 .ruff_cache/
+sample video/
 
 # Secrets: only the .env.example templates are committed
 .env
@@ -18,6 +20,10 @@ weights/
 # Test videos and run outputs (large). The list of sources is committed.
 samples/*
 !samples/SOURCES.md
+sample video/
+*.mp4
+*.avi
+*.mov
 outputs/
 
 # Frontend

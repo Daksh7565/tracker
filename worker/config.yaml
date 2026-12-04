@@ -1,17 +1,19 @@
 # Worker settings. Starting values from docs/ARCHITECTURE.md section 5.
 # Tuned on test clips in plan step 8. Paths are relative to the worker/ folder.
 
-device: auto              # auto | cuda | openvino | cpu
+backend: auto             # auto | ort-cuda | ort-cpu | ov-cpu | ov-gpu
 
+# Size m on a GPU; s at least on the laptop. Step 1 found n misses phones held to the ear.
+# Input size (640) is read from the .onnx file.
 models:
   pose:
-    path: weights/yolo11m-pose.onnx   # n or s on the laptop CPU
-    input_size: 640
+    path: weights/yolo11m-pose.onnx
     min_confidence: 0.25
+    nms_iou: 0.7
   detect:
     path: weights/yolo11m.onnx
-    input_size: 640
     min_confidence: 0.25
+    nms_iou: 0.7
     every_n_frames: 2
     classes: [cell phone, laptop, keyboard, mouse, tv]   # COCO names; "tv" = monitor
 

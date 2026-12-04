@@ -23,9 +23,10 @@ Computer vision/
 
 ### Step 0: Setup
 
-- **You:** install Python 3.12 (I'll give the exact commands). Create a Neon project with `main` and `dev` branches, and create a Render account.
+- **You:** create a Neon project with `production` and `dev` branches, a Render account and a GitHub repo. (Python 3.13 was already installed.)
 - **Me:** the folder layout, Python environments, `.gitignore` and `.env.example` files. I'll also find 3–5 free stock office clips; if the site blocks automated downloads, I'll send you the links instead.
-- **Done when:** `python --version` prints 3.12 and both Python environments install cleanly.
+- **Done when:** both Python environments install cleanly and the test clips have been checked.
+- **Status: done 2026-12-04.** Clip notes are in `samples/SOURCES.md`. The Neon `dev` branch is still to be created (needed in step 5).
 
 ### Step 1: Models and speed test
 
@@ -33,6 +34,7 @@ Computer vision/
 - Write our own ONNX runners: resize the frame, run the model, remove duplicate boxes (NMS) and read the body points.
 - Measure speed on the laptop CPU and on a Colab T4 GPU.
 - **Done when:** boxes and body points look right on a stock clip, and we have a speed table for each model size and device.
+- **Status: laptop part done 2026-12-04; Colab T4 run pending.** Results are in [results/step1-models.md](results/step1-models.md).
 
 ### Step 2: Tracker
 
@@ -75,14 +77,14 @@ Computer vision/
 
 ### Step 9: Deploy
 
-- Set up the Neon `main` branch, the Render Web Service (backend) and Static Site (frontend), and the environment variables. Point the worker at the deployed URL.
+- Set up the Neon `production` branch, the Render Web Service (backend) and Static Site (frontend), and the environment variables. Point the worker at the deployed URL.
 - **Done when:** the step 7 flow works on the Render URLs.
 
 ## What I need from you
 
 | When | What |
 |---|---|
-| Step 0 | Python 3.12 installed; Neon and Render accounts |
+| Step 0 | Neon `dev` branch; Neon, Render and GitHub accounts |
 | Step 5 | The Neon `dev` connection string pasted into `backend/.env` |
 | Step 6 | A Google account for Colab and a Drive folder for the videos |
 | Step 8 | Your office clips and about 10 minutes of hand labels |
