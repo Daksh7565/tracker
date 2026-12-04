@@ -83,3 +83,79 @@ def draw_objects(img: np.ndarray, dets: Detections) -> np.ndarray:
         cv2.rectangle(img, (x1, y1), (x2, y2), OBJECT_COLOUR, 2)
         _label(img, f"{COCO_NAMES[cls]} {score:.2f}", x1, y1, OBJECT_COLOUR)
     return img
+
+
+# Activity states (BGR). Same colours on the dashboard later.
+STATE_COLOURS = {
+    "working": (90, 190, 60),
+    "phone": (60, 60, 230),
+    "idle": (40, 170, 250),
+    "away": (150, 150, 150),
+    None: (230, 230, 230),  # not settled yet
+}
+
+
+def draw_people(img: np.ndarray, views, min_visibility: float = 0.5) -> np.ndarray:
+    """Tracks coloured by their smoothed state. Label: ID, state, and this frame's raw label if different.
+
+    Pending tracks get a thin box, ghosts a dashed-looking grey box, lost tracks a thin grey box.
+    """
+    for v in views:
+        x1, y1, x2, y2 = v.track.box.astype(int)
+        tid = v.track.track_id
+        if v.status == "ghost":
+            cv2.rectangle(img, (x1, y1), (x2, y2), (110, 110, 110), 1)
+            _label(img, f"ID {tid} ghost", x1, y1, (110, 110, 110))
+            continue
+        if not v.visible:
+            cv2.rectangle(img, (x1, y1), (x2, y2), (150, 150, 150), 1)
+            _label(img, f"ID {tid} lost ({v.state or '-'})", x1, y1, (150, 150, 150))
+            continue
+        colour = STATE_COLOURS.get(v.state, STATE_COLOURS[None])
+        cv2.rectangle(img, (x1, y1), (x2, y2), colour, 3 if v.status == "person" else 1)
+        if v.track.keypoints is not None:
+            _skeleton(img, v.track.keypoints, colour, min_visibility)
+        text = f"ID {tid} {v.state or '...'}"
+        if v.label and v.label != v.state:
+            text += f" ({v.label}?)"
+        if v.status == "pending":
+            text += " [checking]"
+        _label(img, text, x1, y1, colour)
+    return img
+
+
+def draw_object_boxes(img: np.ndarray, dets: Detections, colour=(200, 200, 200)) -> np.ndarray:
+    """Thin object boxes with short names, so they don't hide the people."""
+    for box, cls in zip(dets.boxes, dets.class_ids):
+        x1, y1, x2, y2 = box.astype(int)
+        cv2.rectangle(img, (x1, y1), (x2, y2), colour, 1)
+        cv2.putText(img, COCO_NAMES[cls], (x1 + 2, y2 - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.5, colour, 1, cv2.LINE_AA)
+    return img
+
+
+def timeline_image(segments, duration: float, width: int = 1200, row_h: int = 28, title: str = "") -> np.ndarray:
+    """One bar per track across the clip, coloured by state; ticks every 5 s."""
+    ids = sorted({s.track_id for s in segments})
+    left, top = 80, 40
+    h = top + row_h * max(len(ids), 1) + 40
+    img = np.full((h, width, 3), 255, np.uint8)
+    span = width - left - 20
+    x_of = lambda t: int(left + span * t / max(duration, 1e-6))  # noqa: E731
+    if title:
+        cv2.putText(img, title, (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 1, cv2.LINE_AA)
+    for row, tid in enumerate(ids):
+        y = top + row * row_h
+        cv2.putText(img, f"ID {tid}", (10, y + row_h - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 1, cv2.LINE_AA)
+        for s in (s for s in segments if s.track_id == tid):
+            cv2.rectangle(img, (x_of(s.start), y + 4), (max(x_of(s.end), x_of(s.start) + 1), y + row_h - 4),
+                          STATE_COLOURS.get(s.state, (0, 0, 0)), -1)  # fmt: skip
+    y_axis = top + row_h * max(len(ids), 1) + 4
+    for t in np.arange(0, duration + 1e-6, 5):
+        cv2.line(img, (x_of(t), y_axis), (x_of(t), y_axis + 6), (0, 0, 0), 1)
+        cv2.putText(img, f"{t:.0f}s", (x_of(t) - 10, y_axis + 22), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 1)
+    x = width - 360
+    for name in ("working", "phone", "idle", "away"):
+        cv2.rectangle(img, (x, 12), (x + 14, 26), STATE_COLOURS[name], -1)
+        cv2.putText(img, name, (x + 18, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 1, cv2.LINE_AA)
+        x += 85
+    return img

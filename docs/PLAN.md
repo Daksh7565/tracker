@@ -48,6 +48,7 @@ Computer vision/
 - Add two filters found in step 2: drop "people" inside a monitor or laptop screen, and treat low-score tracks that never move as ghosts (e.g. a jacket on a chair).
 - Add `run_offline.py`: a video goes in, and an annotated video plus a CSV of segments come out.
 - **Done when:** watched side by side with the stock clips, the segments look right.
+- **Status: done 2026-12-04.** Results are in [results/step3-activity.md](results/step3-activity.md). The main people on all 4 desk-height clips are right; overhead CCTV is weaker (monitors aren't detected from above). Three fixes were added after watching: desk objects are remembered for 30 s, walking counts as idle, and the ghost check uses the box instead of the body points.
 
 ### Step 4: Face re-ID
 

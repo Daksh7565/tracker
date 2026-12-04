@@ -49,4 +49,13 @@ GPU numbers: open `notebooks/colab_benchmark.ipynb` in Colab and run all.
 worker\.venv\Scripts\python scripts\run_tracking.py            # annotated videos + summary -> outputs\track\
 ```
 
+## Activity on video files (plan step 3)
+
+```powershell
+worker\.venv\Scripts\python scripts\run_offline.py             # default clips -> outputs\activity\
+worker\.venv\Scripts\python scripts\run_offline.py --clips "sample video\my-clip.mp4"
+```
+
+Per clip you get an annotated video (box colour = state), a timeline image, a CSV of time segments, a CSV of per-frame features for tuning, and the time per state per person in `summary.md`. Thresholds live under `activity:` and `filters:` in `worker\config.yaml`.
+
 Results of each step are in `docs/results/`.

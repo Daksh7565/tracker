@@ -36,6 +36,23 @@ activity:
   window_seconds: 3       # rolling window for smoothing
   dwell_seconds: 3        # a new state must hold this long
   phone_dwell_seconds: 2
+  # Distances below are in "body scales" (about one shoulder width), so they work near and far.
+  reach_scales: 1.5       # hands this close to a laptop/keyboard/mouse/monitor = working
+  phone_hand_scales: 0.5  # phone this close to a wrist = in the hand
+  phone_face_scales: 0.8  # phone this close to the head = at the ear or face
+  work_classes: [laptop, keyboard, mouse, tv]
+  object_memory_seconds: 30  # desk objects are remembered this long after last seen (phones never)
+  walk_speed: 0.25        # box moving this fast (box heights per second) = walking = idle
+
+filters:
+  screen_classes: [tv, laptop]   # a "person" mostly inside one of these is an image on a screen
+  screen_min_inside: 0.8
+  verify:                 # a new track is "pending" until it is a person or a ghost
+    min_seconds: 1        # watch it at least this long
+    max_seconds: 8        # still undecided after this = ghost (e.g. a jacket on a chair); re-checked later
+    min_median_score: 0.5 # confident detections over the last 4 s = person
+    min_motion: 1.0       # or the box moved this far from where it started (box heights) = person
+    window_seconds: 4
 
 faces:
   collect_seconds: 10     # look for good faces in a new track's first 10 s

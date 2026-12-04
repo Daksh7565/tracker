@@ -47,6 +47,10 @@ class Detections:
     def __len__(self) -> int:
         return len(self.scores)
 
+    def select(self, mask: np.ndarray) -> Detections:
+        kpts = None if self.keypoints is None else self.keypoints[mask]
+        return Detections(self.boxes[mask], self.scores[mask], self.class_ids[mask], kpts)
+
     @classmethod
     def empty(cls, with_keypoints: bool = False) -> Detections:
         kpts = np.zeros((0, NUM_KEYPOINTS, 3), np.float32) if with_keypoints else None

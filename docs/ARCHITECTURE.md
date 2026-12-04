@@ -124,13 +124,21 @@ Alongside these steps, the worker sends the live state of everyone in view once 
 
 **Rules, first version.** They are checked in this order, and the first match wins:
 
-1. **Phone:** a phone box touches or sits near a wrist, or sits near the face with the head tilted down.
-2. **Working:** the person is at a laptop, keyboard or monitor and either faces the screen or is bent over the desk with hands on it. Standing still at the desk counts.
-3. **Idle:** anything else while in view, such as leaning back, turning away from the desk, or standing away from any workspace.
+1. **Phone:** a phone box touches or sits near a wrist, or sits near the face. This counts whether the person is walking or not.
+2. **Idle, if walking:** a box moving faster than a quarter of its own height per second. Walking past a desk is not working at it.
+3. **Working:** the hands (or elbows) are within reach of a laptop, keyboard, mouse or monitor, and the face is not clearly turned away from it. Standing still at the desk counts. Writing on paper counts when it is done at a desk with a work object, because the COCO model rarely detects desks or paper.
+4. **Idle:** anything else while in view, such as leaning back, turning away from the desk, or standing away from any workspace.
+
+Distances are measured in body scales (about one shoulder width), so the same values work near and far from the camera. The object model often misses desk objects (the person hides them, blur, odd angles), so each laptop, keyboard, mouse or monitor is remembered for 30 s after it was last seen. Phones are never remembered.
+
+**False people are filtered before any time is counted** (found in step 2):
+
+- **People on screens:** a person box lying at least 80% inside a monitor or laptop box is dropped.
+- **Ghosts:** each new track is "pending" until it shows a confident score (median ≥ 0.5 over 4 s) or moves at least one box height from where it started. Still undecided after 8 s, it becomes a ghost, for example a jacket on a chair. Its time is held back, not counted, and is released if it later proves to be a person.
 
 **Away** comes from the tracker, not the rules. When a person is unseen for longer than the grace period, they become away from the moment they were last seen.
 
-**Smoothing.** Each frame's raw label goes into a rolling window of a few seconds. The state switches only when a new label has won that window for the minimum time (the "dwell"). One bad frame cannot flip a state.
+**Smoothing.** Each frame's raw label goes into a rolling window of a few seconds. The state switches only when a new label has won that window for the minimum time (the "dwell"). One bad frame cannot flip a state. The switch is dated back to where the new label's run began, so the smoothing delay does not move time from one state to another.
 
 **Starting values.** All of these live in one config file and are tuned on test clips in step 8 of the plan.
 
@@ -139,6 +147,10 @@ Alongside these steps, the worker sends the live state of everyone in view once 
 | Processing rate | 10 frames a second |
 | Object model | every 2nd frame |
 | Dwell before a state change | 3 s (phone: 2 s) |
+| Reach to a work object | 1.5 body scales from a wrist |
+| Walking speed (idle) | 0.25 box heights per second |
+| Desk object memory | 30 s |
+| Ghost check | median score ≥ 0.5, or moves ≥ 1 box height; else ghost after 8 s |
 | Away grace period | 5 s |
 | Face collection window | first 10 s of a new track |
 | Face match threshold | cosine ≥ 0.363 (OpenCV's suggested value for SFace) |
