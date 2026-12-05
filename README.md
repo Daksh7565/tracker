@@ -13,8 +13,8 @@ Watches an office camera, works out whether each person is working, on their pho
 | `worker/` | Vision pipeline: models, tracker, activity rules, face re-ID, service |
 | `backend/` | FastAPI app, database models, migrations |
 | `frontend/` | Next.js dashboard (plan step 7) |
-| `notebooks/` | Colab notebook for the GPU worker (plan step 6) |
-| `scripts/` | Model export, speed test, offline runs |
+| `notebooks/` | Colab notebooks: GPU speed test (plan step 1), the worker on a GPU (plan step 6) |
+| `scripts/` | Model export, speed test, offline runs, command-line control |
 | `samples/` | Test videos (not committed; see `samples/SOURCES.md`) |
 
 ## Setup (Windows, PowerShell, from this folder)
@@ -57,5 +57,58 @@ worker\.venv\Scripts\python scripts\run_offline.py --clips "sample video\my-clip
 ```
 
 Per clip you get an annotated video (box colour = state), a timeline image, a CSV of time segments, a CSV of per-frame features for tuning, and the time per state per person in `summary.md`. Thresholds live under `activity:` and `filters:` in `worker\config.yaml`.
+
+## Face re-ID (plan step 4)
+
+```powershell
+worker\.venv\Scripts\python scripts\download_face_models.py      # YuNet + SFace -> worker\weights\
+worker\.venv\Scripts\python scripts\run_offline.py --gallery outputs\gallery   # remember people between runs
+worker\.venv\Scripts\python scripts\make_leave_return_clip.py samples\pexels-8449543-hd_1920_1080_25fps.mp4 --hide 6 13 --region 0 0 1 1 --out outputs\test-clips\8449543-all-leave.mp4
+```
+
+`run_offline.py` now uses faces by default (`--no-faces` to skip) and reports time per person. Without `--gallery` each clip starts with nobody known. Face galleries are biometric data: keep them under `outputs\`, which is never committed.
+
+## Backend (plan step 5)
+
+`backend\.env` needs `DATABASE_URL` (Neon `dev`), `JWT_SECRET` and `WORKER_TOKEN`; see `backend\.env.example`. Run these from the `backend` folder:
+
+```powershell
+cd backend
+.venv\Scripts\python -m alembic upgrade head                        # create or update the tables
+.venv\Scripts\python -m app.cli create-admin --email you@example.com  # asks for a password (12+ characters)
+.venv\Scripts\python -m uvicorn app.main:create_app --factory --port 8765 --reload
+.venv\Scripts\python -m pytest                                      # 33 tests, on a throwaway SQLite file
+```
+
+The API docs are at http://127.0.0.1:8765/docs while it runs. Port 8765 is used because 8000 and 8001 are taken on this laptop.
+
+To test without any video, run a fake worker from the repo folder with the backend running. It asks for the admin email and password, plays a 40 s session, and checks the stored totals:
+
+```powershell
+backend\.venv\Scripts\python scripts\fake_worker.py
+cd backend; .venv\Scripts\python -m app.cli purge-camera --name "Fake camera (test)"   # remove its test data
+```
+
+## Worker service (plan step 6)
+
+`worker\.env` needs `BACKEND_URL` and `WORKER_TOKEN` (the same value as in `backend\.env`); see `worker\.env.example`. With the backend running, start the worker from the repo folder. It connects to the backend and waits for a camera to start:
+
+```powershell
+cd worker; .venv\Scripts\python -m service                # Ctrl+C to stop
+```
+
+Until the dashboard exists (step 7), control it with `scripts\control.py`. It asks for the admin email and password once and keeps the login for 12 hours in `outputs\`. A camera's video path is looked up in the worker's `VIDEO_DIR` (default `samples\`) unless it is absolute.
+
+```powershell
+backend\.venv\Scripts\python scripts\control.py add "Desk A" pexels-8449543-hd_1920_1080_25fps.mp4
+backend\.venv\Scripts\python scripts\control.py start "Desk A" --loop   # --loop replays the video
+backend\.venv\Scripts\python scripts\control.py status
+backend\.venv\Scripts\python scripts\control.py people --tz Asia/Kolkata
+backend\.venv\Scripts\python scripts\control.py stop
+```
+
+Add `--url https://<your backend>` to control a backend that isn't on this laptop.
+
+**On Colab:** open `notebooks/colab_worker.ipynb` in Colab. It clones this repo, so push first. Put the videos in a Drive folder, add `WORKER_TOKEN` in Colab Secrets, fill in the backend's public address, and run all. The notebook explains each step.
 
 Results of each step are in `docs/results/`.

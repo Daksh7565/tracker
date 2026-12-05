@@ -99,6 +99,8 @@ The worker runs three threads, so a slow step never makes the lag build up:
 | Pipeline | Runs steps 1–8 below on the newest frame, about 10 times a second. |
 | Sender | Sends results to the backend, and buffers them if the connection drops. |
 
+In the code (`worker/service/`) these are `source.py`, `runner.py` and `client.py`. The buffer is `outbox.py`, and `mapper.py` applies the step 4 rules live, turning track changes and face decisions into segment messages. A camera's file path, if it is not absolute, is looked up in the worker's `VIDEO_DIR`. So the same camera plays from `samples\` on the laptop and from a Drive folder on Colab. With `loop`, the video time keeps counting up across replays.
+
 For each processed frame, the pipeline does this:
 
 1. **Timestamp.** Video files use the video's own time (frame number ÷ fps), so repeated runs give the same numbers. Live cameras use the clock.
@@ -152,9 +154,12 @@ Distances are measured in body scales (about one shoulder width), so the same va
 | Desk object memory | 30 s |
 | Ghost check | median score ≥ 0.5, or moves ≥ 1 box height; else ghost after 8 s |
 | Away grace period | 5 s |
-| Face collection window | first 10 s of a new track |
-| Face match threshold | cosine ≥ 0.363 (OpenCV's suggested value for SFace) |
+| Face collection window | first 10 s of a new track, a check every 0.3 s; then once a second until a face is found |
+| Face quality | at least 0.10 (detection score × size × sharpness × front-facing) and 24 px wide |
+| Face match | cosine ≥ 0.363 (OpenCV's suggested value for SFace), 0.05 ahead of the runner-up; needs 3 faces, or the end of the window |
 | Preview stream | 5 frames a second, 640 px wide |
+| Away cap ("left for the day") | away counts for at most 30 min per absence |
+| Worker lost | no heartbeat for 60 s |
 
 ## 6. Tracking and face re-identification
 
@@ -179,14 +184,23 @@ There are two kinds of ID:
     - If nothing matches, a new "Person N" is created with a face thumbnail.
 3. **A short gap,** under the grace period (someone walks behind a pillar), is handled by the tracker. It re-links the same track and no face check is needed.
 4. **A long gap** makes that person away.
-5. **No usable face before the track ends:** that time goes to an "Unidentified" bucket on the dashboard instead of being lost.
+5. **No usable face before the track ends:** that time goes to an "Unidentified" bucket on the dashboard instead of being lost. Unidentified tracks get no "away" time, because nobody knows who left.
+    - After the 10 s window the worker keeps looking once a second, so someone who arrived with their back to the camera is identified when they turn round, and all of their track's time goes to them.
+    - Only tracks that passed the ghost check (section 5) can create a person.
 6. **The gallery learns.** Each confident match adds the new fingerprint to that person, keeping up to 10. Over time this handles changes in lighting and angle better.
 
 Face checks run only when a new track appears, so most of the time they cost almost nothing.
 
 ## 7. Time accounting and data model
 
-We store **segments** (who, which state, from, to), never one row per frame. A day's totals are the sum of segment durations, cut to that day. All times are stored in UTC.
+We store **segments** (who, which state, from, to), never one row per frame. All times are stored in UTC.
+
+**How time is counted** (in `backend/app/reports.py`):
+
+- A day's totals are the segment time inside that day, in the viewer's timezone. The dashboard sends its browser's timezone, so "today" is the office's day.
+- A segment that is still open counts up to now.
+- **Away counts for at most 30 minutes per absence** (decided 2026-12-04). After that the person has "left for the day" and shows as `left`, so a visitor's or passer-by's away time stops growing. The stored segment keeps its real length; the cap applies only when time is added up.
+- Active % = working ÷ (working + phone + idle + away).
 
 For video files, a segment's time is the session's start time on the clock plus the video's own time. This works because files are played at real speed.
 
@@ -195,13 +209,15 @@ IDs are UUIDs created by whichever part makes the row, so the worker can create 
 | Table | Main columns |
 |---|---|
 | `users` | id, email, password_hash, created_at |
-| `cameras` | id, name, source_type (`file` / `rtsp`), source_uri, is_active |
-| `sessions` | id, camera_id, started_at, ended_at, end_reason (`stopped` / `switched` / `video_ended` / `worker_lost`) |
-| `persons` | id, label ("Person 3"), thumbnail (small JPEG), first_seen_at, last_seen_at, current_state |
-| `face_embeddings` | id, person_id, vector (128 floats), quality, created_at |
-| `activity_segments` | id (set by the worker), person_id (null = unidentified), session_id, camera_id, state, started_at, ended_at |
+| `cameras` | id, name, source_type (`file` / `rtsp`), source_uri, is_active (false = removed from the list) |
+| `sessions` | id, camera_id, status (`starting` / `running` / `ended`), started_at, ended_at, end_reason (`stopped` / `switched` / `video_ended` / `worker_lost` / `error`), last_heartbeat_at, error |
+| `persons` | id, label ("Person 3"), thumbnail (small JPEG), first_seen_at, last_seen_at |
+| `face_embeddings` | id, person_id, vector (128 float32), quality, created_at |
+| `activity_segments` | id (set by the worker), person_id (null = unidentified), session_id, camera_id, state, started_at, ended_at (null = still open) |
 
-Writes are **idempotent**: the worker gives each segment its own ID, so a segment re-sent after a reconnect is never counted twice.
+A person's current state is not stored. It is worked out from their open segment in the running session, so it can never go stale.
+
+Writes are **idempotent**: the worker gives each segment its own ID, so a segment re-sent after a reconnect is never counted twice. When a track is identified late, the worker re-sends its segments with the person filled in, and that time moves from Unidentified to the person.
 
 ## 8. Camera control and worker messages
 
@@ -211,24 +227,30 @@ Writes are **idempotent**: the worker gives each segment its own ID, so a segmen
 2. The backend creates a new session for camera 2 and sends `start` with the video source, the settings and the face gallery.
 3. The worker opens the source and replies `started`, and the dashboard shows the live view.
 
-**Messages on the worker WebSocket**
+**Messages on the worker WebSocket** (`/ws/worker`, with `Authorization: Bearer <WORKER_TOKEN>`). The exact fields are in `backend/app/schemas.py`.
 
 | Direction | Message | Contents |
 |---|---|---|
-| worker → backend | `hello` | worker id, version, device (GPU or CPU) |
-| worker → backend | `heartbeat` | every 5 s: fps, queue size |
-| worker → backend | `started` / `video_ended` / `error` | session id, details |
-| worker → backend | `person_created` | person id, thumbnail, fingerprints |
-| worker → backend | `segment_opened` / `segment_closed` | segment id, person id, state, times |
-| worker → backend | `live_state` | once a second: people in view, their state, time in that state |
-| worker → backend | preview frame | JPEG bytes, about 5 a second |
-| backend → worker | `start` / `stop` | session id, camera source, settings, gallery |
-| backend → worker | `ack` | ids of the segments saved |
+| worker → backend | `hello` | Must be the first message. Worker id, version, device (GPU or CPU), and the session it is still running after a reconnect (if any) |
+| worker → backend | `heartbeat` | every 5 s: session id, fps, queue size |
+| worker → backend | `started` / `video_ended` / `error` | session id; `started` gives the worker's clock at video time 0 |
+| worker → backend | `person_created` / `person_updated` | person id, label, thumbnail, all of their current fingerprints (base64 of 128 float32) |
+| worker → backend | `segment_opened` / `segment_closed` | segment id, session id, person id (null = unidentified), state, times |
+| worker → backend | `live_state` | once a second: people in view, their state, time in that state. Passed to browsers as sent |
+| worker → backend | preview frame | a binary message of JPEG bytes, about 5 a second |
+| backend → worker | `start` / `stop` | session id, camera source, settings, and the gallery with `next_number` (so labels carry on) |
+| backend → worker | `ack` / `nack` | Every person and segment message carries a `msg_id`. `ack` lists the ones saved; the worker deletes them from its buffer. `nack` means it can never be saved (drop it), or with `retry: true` that the database was unavailable (send it again later) |
+
+Person and segment messages are saved by **one saver queue** in the backend: in arrival order, in batches, with one database transaction per batch. Live state and preview frames skip the queue, so a slow database never holds up the live view. Measured with the backend on the laptop, 227 ms from Neon per round trip: saves took seconds, but live messages still reached a browser in 2 ms.
+
+**Browsers** connect to `/ws/live` and send `{"type": "auth", "token": <login token>}` first. They then get `status` messages (worker connected, current session), the worker's `live_state`, and the preview frames. A slow browser only misses preview frames, never status.
 
 **When things drop**
 
-- **The worker loses its connection** (a Colab hiccup, or the backend asleep on Render's free plan). It keeps working and buffers results, retrying with growing waits. Once reconnected it sends everything, and acks prevent duplicates.
-- **No heartbeat for 60 s.** The backend ends the session as `worker_lost` and closes open segments at the last heartbeat. If the worker later comes back to an ended session, it stops and waits for a new `start`.
+- **The worker loses its connection** (a Colab hiccup, or the backend asleep on Render's free plan). It keeps working and buffers results, retrying after 1, 2, 4 … up to 30 s. Once reconnected it sends everything, and acks prevent duplicates. Live state and preview frames made while offline are dropped. The buffer holds 100,000 messages; past that the oldest are dropped and logged. Reconnecting to the running session counts as a heartbeat.
+- **No heartbeat for 60 s.** The backend ends the session as `worker_lost` and closes open segments at the last heartbeat. If the worker later comes back to an ended session, it stops and waits for a new `start`. Anything it still sends for that session is kept only up to the session's end.
+- **The worker restarts** (says `hello` with no session while the backend thinks one is running). The session ends as `worker_lost`; the admin clicks Start again.
+- **A second worker connects.** The newest connection wins and the older one is closed.
 - **A video file ends.** The session ends as `video_ended`. For demos, a `loop` setting can replay the file.
 - **The dashboard is closed.** Tracking carries on; the dashboard only starts, stops and watches.
 
@@ -267,3 +289,4 @@ Writes are **idempotent**: the worker gives each segment its own ID, so a segmen
 
 1. Reading or writing on paper at the desk counts as **working** (head down, hands on desk, no phone).
 2. Desk zones that an admin draws for each camera come **after phase 1**. They make "at a workspace" reliable when desk objects are hidden.
+3. **Away is capped at 30 minutes** per absence ("left for the day"), so visitors and passers-by don't pile up away time (section 7).

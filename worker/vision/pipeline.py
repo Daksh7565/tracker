@@ -34,6 +34,7 @@ class PersonView:
     label: str | None  # this frame's raw label
     features: PersonFeatures | None
     visible: bool  # seen this frame (False = lost, within the grace period)
+    person: str | None = None  # "Person N" once the face check has decided
 
 
 @dataclass
@@ -44,6 +45,7 @@ class FrameResult:
     screen_people: Detections  # dropped by the screen filter
     ran_detect: bool
     changes: list[tuple[int, str, float]] = field(default_factory=list)  # (track, new state, from time)
+    identified: list = field(default_factory=list)  # face decisions made this frame
 
 
 @dataclass
@@ -53,8 +55,9 @@ class _PersonTrack:
 
 
 class Pipeline:
-    def __init__(self, cfg: dict, pose: YoloPose, detect: YoloDetect) -> None:
-        self.pose, self.detect = pose, detect
+    def __init__(self, cfg: dict, pose: YoloPose, detect: YoloDetect, identity=None) -> None:
+        """`identity`: an IdentityManager for face re-ID, or None to skip faces."""
+        self.pose, self.detect, self.identity = pose, detect, identity
         self.detect_every = int(cfg["models"]["detect"].get("every_n_frames", 1))
         self.tracker = ByteTracker(TrackerConfig.from_dict(cfg["tracker"]))
         act = cfg.get("activity", {})
@@ -100,7 +103,7 @@ class Pipeline:
         kept, screen_people = people.select(~on_screen), people.select(on_screen)
         result = self.tracker.update(kept, t)
 
-        views, changes = [], []
+        views, changes, identified = [], [], []
         for tr, visible in [(tr, True) for tr in result.tracks] + [(tr, False) for tr in result.lost]:
             tid = tr.track_id
             p = self._person(tid)
@@ -124,7 +127,13 @@ class Pipeline:
             switched = p.smoother.update(t, label, first_seen=tr.first_seen)
             if switched is not None:
                 self._record(tid, status, p.smoother.state, switched, changes)
-            views.append(PersonView(tr, status, p.smoother.state, label, feats, visible))
+            if self.identity is not None and visible and status != "ghost":
+                box = tr.det_box if tr.det_box is not None else tr.box
+                d = self.identity.observe(tid, t, tr.first_seen, frame, tr.keypoints, box, status == "person")
+                if d is not None:
+                    identified.append(d)
+            person = self.identity.label(tid) if self.identity is not None else None
+            views.append(PersonView(tr, status, p.smoother.state, label, feats, visible, person))
 
         for tr in result.removed:  # unseen beyond the grace period: away from the last sighting
             tid = tr.track_id
@@ -132,10 +141,17 @@ class Pipeline:
                 self.timeline.set_state(tid, AWAY, tr.last_seen)
                 changes.append((tid, AWAY, tr.last_seen))
             self._people.pop(tid, None)
+            if self.identity is not None:
+                d = self.identity.track_removed(tid, t, self.verifier.status.get(tid) == "person")
+                if d is not None:
+                    identified.append(d)
             self.verifier.forget(tid)
 
-        return FrameResult(t, views, self._objects, screen_people, ran_detect, changes)
+        return FrameResult(t, views, self._objects, screen_people, ran_detect, changes, identified)
 
     def finish(self, t: float):
         """End of video / camera off: close every open segment at t (after that: not monitored)."""
+        if self.identity is not None:
+            verified = {tid for tid, s in self.verifier.status.items() if s == "person"}
+            self.identity.finish(t, verified)
         return self.timeline.close_all(t)

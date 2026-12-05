@@ -1,0 +1,190 @@
+"""The worker service's own logic: segment messages, the outbox, the gallery on the wire, the real-speed reader."""
+
+from __future__ import annotations
+
+import time
+from datetime import UTC, datetime
+from itertools import pairwise
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+from service.mapper import SegmentMapper, decode_vector, encode_vector, gallery_from_backend, person_message
+from service.outbox import Outbox
+from service.source import RealtimeSource, resolve_uri
+from vision.faces import Gallery
+
+T0 = datetime(2026, 12, 4, 9, 0, tzinfo=UTC)
+
+
+def mapper():
+    sent = []
+    return SegmentMapper("sess-1", T0, sent.append), sent
+
+
+def secs(iso: str | None) -> float | None:
+    return None if iso is None else (datetime.fromisoformat(iso) - T0).total_seconds()
+
+
+def final(sent) -> dict:
+    """The last message per segment id, as the backend ends up storing it."""
+    out = {}
+    for m in sent:
+        out[m["id"]] = (m["person_id"], m["state"], secs(m["started_at"]), secs(m["ended_at"]))
+    return out
+
+
+# -- segments --------------------------------------------------------------------------------------------
+
+
+def test_state_changes_become_segments():
+    m, sent = mapper()
+    m.change(1, "working", 0)
+    m.change(1, "working", 3)  # same state: nothing new
+    m.change(1, "phone", 5)
+    m.close_all(10)
+    assert [x["type"] for x in sent] == ["segment_opened", "segment_closed", "segment_opened", "segment_closed"]
+    assert sorted(final(sent).values(), key=lambda v: v[2]) == [(None, "working", 0, 5), (None, "phone", 5, 10)]
+    assert all(x["session_id"] == "sess-1" for x in sent)
+
+
+def test_unidentified_track_gets_no_away_until_identified():
+    m, sent = mapper()
+    m.change(1, "working", 0)
+    m.change(1, "away", 8)  # removed without a face yet
+    assert sorted(final(sent).values()) == [(None, "working", 0, 8)]
+    m.identified(1, "P")  # decided as it leaves: the time and the away go to the person
+    m.close_all(30)
+    assert sorted(final(sent).values(), key=lambda v: v[2]) == [("P", "working", 0, 8), ("P", "away", 8, 30)]
+
+
+def test_late_identification_moves_all_the_tracks_time():
+    m, sent = mapper()
+    m.change(1, "idle", 0)
+    m.change(1, "working", 4)
+    m.identified(1, "P")
+    m.close_all(10)
+    assert {v[0] for v in final(sent).values()} == {"P"}
+
+
+def test_returning_person_away_ends_where_the_new_track_began():
+    m, sent = mapper()
+    m.identified(1, "P")
+    m.change(1, "working", 0)
+    m.change(1, "away", 10)  # P leaves
+    m.first_seen[2] = 20
+    m.change(2, "working", 21)  # a new track; not known yet
+    m.identified(2, "P")  # it is P again
+    m.close_all(40)
+    assert sorted(final(sent).values(), key=lambda v: v[2]) == [
+        ("P", "working", 0, 10), ("P", "away", 10, 20), ("P", "working", 21, 40)]  # fmt: skip
+
+
+def test_switch_time_never_goes_before_the_open_segment():
+    m, sent = mapper()
+    m.change(1, "working", 5)
+    m.change(1, "idle", 4)  # a backdated switch earlier than the current start
+    m.close_all(9)
+    assert sorted(final(sent).values(), key=lambda v: v[2]) == [(None, "working", 5, 5), (None, "idle", 5, 9)]
+
+
+# -- the outbox ------------------------------------------------------------------------------------------
+
+
+def test_outbox_keeps_stored_messages_until_acked_and_resends_in_order():
+    box = Outbox()
+    a = box.add({"n": 1}, stored=True)
+    done = []
+    box.add({"n": 2}, stored=False, on_sent=lambda: done.append(True))
+    c = box.add({"n": 3}, stored=True)
+    order = []
+    while (item := box.next_unsent()) is not None:
+        order.append(item[1]["n"])
+        box.mark_sent(item[0])
+    assert order == [1, 2, 3] and done == [True] and len(box) == 2  # the control message is gone once sent
+    box.ack([a])
+    box.reset()  # a reconnect: what is not acked goes again
+    assert box.next_unsent()[0] == c and box.next_unsent() is None
+    box.nack(c, retry=True)
+    assert box.next_unsent()[0] == c
+    box.nack(c, retry=False)
+    assert len(box) == 0
+
+
+def test_stored_messages_get_a_msg_id():
+    box = Outbox()
+    msg = {"type": "segment_opened"}
+    key = box.add(msg, stored=True)
+    assert msg["msg_id"] == key
+
+
+# -- the gallery on the wire ------------------------------------------------------------------------------
+
+
+def test_gallery_round_trip():
+    g = Gallery(10)
+    rng = np.random.default_rng(0)
+    p = g.add_person([rng.standard_normal(128).astype(np.float32) for _ in range(3)], [0.9, 0.5, 0.7],
+                     np.zeros((40, 30, 3), np.uint8))  # fmt: skip
+    msg = person_message(p, new=True, first_seen_at=T0.isoformat())
+    assert msg["type"] == "person_created" and msg["thumbnail"] and len(msg["embeddings"]) == 3
+    data = {"next_number": 5, "persons": [{"id": p.id, "label": p.label, "embeddings": msg["embeddings"]},
+                                          {"id": "no-faces", "label": "Person 4", "embeddings": []}]}  # fmt: skip
+    g2 = gallery_from_backend(data, 10)
+    assert g2.next_number == 5 and list(g2.persons) == [p.id]
+    for a, b in zip(g2.persons[p.id].embeddings, p.embeddings, strict=True):
+        np.testing.assert_array_equal(a, b)
+    assert decode_vector(encode_vector(np.ones((1, 128), np.float32))).shape == (128,)
+    assert "thumbnail" not in person_message(p, new=False, first_seen_at=T0.isoformat())
+
+
+# -- the reader -------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def clip(tmp_path) -> Path:
+    path = tmp_path / "c.avi"
+    w = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 10, (64, 48))
+    for i in range(15):  # 1.5 s
+        w.write(np.full((48, 64, 3), i * 10, np.uint8))
+    w.release()
+    return path
+
+
+def test_reader_plays_at_real_speed_and_ends(clip):
+    src = RealtimeSource(str(clip), process_fps=5)
+    start = time.monotonic()
+    src.start()
+    times = []
+    while (item := src.read(timeout=2)) is not None or not src.ended:
+        if item:
+            times.append(item[0])
+    elapsed = time.monotonic() - start
+    src.stop()
+    assert times == sorted(times) and times[0] == 0.0 and len(times) >= 6
+    assert 1.2 <= elapsed <= 3.0  # about the clip's 1.5 s, not as fast as it can decode
+    assert all(b - a >= 0.19 for a, b in pairwise(times))  # about 5 a second
+
+
+def test_reader_loops_with_time_counting_up(clip):
+    src = RealtimeSource(str(clip), process_fps=5, loop=True)
+    src.start()
+    last = 0.0
+    deadline = time.monotonic() + 2.5
+    while time.monotonic() < deadline:
+        item = src.read(timeout=1)
+        if item:
+            assert item[0] >= last
+            last = item[0]
+    src.stop()
+    assert last > 1.5 and not src.error  # went past the end of the clip
+
+
+def test_missing_video_and_relative_paths(tmp_path):
+    with pytest.raises(OSError):
+        RealtimeSource(str(tmp_path / "nope.mp4"), 10)
+    assert resolve_uri("file", "a.mp4", tmp_path) == str(tmp_path / "a.mp4")
+    assert resolve_uri("file", str(tmp_path / "b.mp4"), "/elsewhere") == str(tmp_path / "b.mp4")
+    assert resolve_uri("rtsp", "rtsp://cam/1", tmp_path) == "rtsp://cam/1"

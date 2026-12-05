@@ -26,7 +26,7 @@ Computer vision/
 - **You:** create a Neon project with `production` and `dev` branches, a Render account and a GitHub repo. (Python 3.13 was already installed.)
 - **Me:** the folder layout, Python environments, `.gitignore` and `.env.example` files. I'll also find 3–5 free stock office clips; if the site blocks automated downloads, I'll send you the links instead.
 - **Done when:** both Python environments install cleanly and the test clips have been checked.
-- **Status: done 2026-12-04.** Clip notes are in `samples/SOURCES.md`. The Neon `dev` branch is still to be created (needed in step 5).
+- **Status: done 2026-12-04.** Clip notes are in `samples/SOURCES.md`. The Neon `dev` branch was added before step 5.
 
 ### Step 1: Models and speed test
 
@@ -54,18 +54,21 @@ Computer vision/
 
 - Build the head crop, YuNet, SFace, a face quality score, matching against away people, and the "Unidentified" bucket. The gallery is saved to a local file for now.
 - **Done when:** in a clip where someone leaves and comes back, they get the same Person N.
+- **Status: done on a test clip 2026-12-04; a real clip is still to come.** Results are in [results/step4-faces.md](results/step4-faces.md). In a clip where both people are hidden for 7 s, each gets her old Person N back. A saved gallery recognises them again in a second run. 10 people across 6 clips were never confused. Still to test on the laptop-webcam clip: someone really walking out and back in.
 
 ### Step 5: Backend
 
 - Set up the database tables and migrations on the Neon `dev` branch.
 - Build the admin login, the worker WebSocket, idempotent segment saving, the dashboard REST API, and the live relay to browsers.
 - **Done when:** tests pass, and a fake-worker script can start a session and save segments.
+- **Status: done 2026-12-04.** Results are in [results/step5-backend.md](results/step5-backend.md). The tables are on the Neon `dev` branch. 33 tests pass. The fake worker passed on Neon: a 40 s session with a dropped connection and duplicate messages, and every total matched what it sent. Away is capped at 30 min, as decided.
 
 ### Step 6: Worker service and Colab
 
 - Wrap steps 1–4 in a service that connects out to the backend. It handles start, stop and switch, heartbeats, buffering and reconnecting.
 - Write a Colab notebook that installs and runs the worker, reading videos from Google Drive.
 - **Done when:** start and stop through the API work end to end, with the worker on Colab.
+- **Status: built 2026-12-04; the Colab run is still to do.** Results are in [results/step6-worker.md](results/step6-worker.md). On the laptop, start, stop, switch, a missing video, a loop and a backend restart all worked end to end with the real models, and faces were recognised from the backend's gallery. The notebook `notebooks/colab_worker.ipynb` is written but not run: Colab needs the backend at a public address first.
 
 ### Step 7: Dashboard
 

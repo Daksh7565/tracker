@@ -103,24 +103,50 @@ def draw_people(img: np.ndarray, views, min_visibility: float = 0.5) -> np.ndarr
     for v in views:
         x1, y1, x2, y2 = v.track.box.astype(int)
         tid = v.track.track_id
+        name = f"{v.person} (ID {tid})" if getattr(v, "person", None) else f"ID {tid}"
         if v.status == "ghost":
             cv2.rectangle(img, (x1, y1), (x2, y2), (110, 110, 110), 1)
             _label(img, f"ID {tid} ghost", x1, y1, (110, 110, 110))
             continue
         if not v.visible:
             cv2.rectangle(img, (x1, y1), (x2, y2), (150, 150, 150), 1)
-            _label(img, f"ID {tid} lost ({v.state or '-'})", x1, y1, (150, 150, 150))
+            _label(img, f"{name} lost ({v.state or '-'})", x1, y1, (150, 150, 150))
             continue
         colour = STATE_COLOURS.get(v.state, STATE_COLOURS[None])
         cv2.rectangle(img, (x1, y1), (x2, y2), colour, 3 if v.status == "person" else 1)
         if v.track.keypoints is not None:
             _skeleton(img, v.track.keypoints, colour, min_visibility)
-        text = f"ID {tid} {v.state or '...'}"
+        text = f"{name} {v.state or '...'}"
         if v.label and v.label != v.state:
             text += f" ({v.label}?)"
         if v.status == "pending":
             text += " [checking]"
         _label(img, text, x1, y1, colour)
+    return img
+
+
+def draw_preview(frame: np.ndarray, views, width: int = 640) -> np.ndarray:
+    """The dashboard's live preview: a small copy of the frame with a box and label per person.
+
+    Drawn after shrinking, so the labels stay readable at 640 px. Ghosts are left out.
+    """
+    s = width / frame.shape[1]
+    img = cv2.resize(frame, (width, int(round(frame.shape[0] * s))), interpolation=cv2.INTER_AREA)
+    for v in views:
+        if v.status == "ghost":
+            continue
+        x1, y1, x2, y2 = (v.track.box * s).astype(int)
+        colour = STATE_COLOURS.get(v.state, STATE_COLOURS[None]) if v.visible else (150, 150, 150)
+        cv2.rectangle(img, (x1, y1), (x2, y2), colour, 2 if v.status == "person" and v.visible else 1)
+        text = f"{getattr(v, 'person', None) or f'ID {v.track.track_id}'} {v.state or '...'}"
+        if not v.visible:
+            text += " (lost)"
+        elif v.status == "pending":
+            text += " ?"
+        (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.42, 1)
+        ty = max(y1, th + 4)
+        cv2.rectangle(img, (x1, ty - th - 4), (x1 + tw + 4, ty), colour, -1)
+        cv2.putText(img, text, (x1 + 2, ty - 3), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 0, 0), 1, cv2.LINE_AA)
     return img
 
 
@@ -133,10 +159,16 @@ def draw_object_boxes(img: np.ndarray, dets: Detections, colour=(200, 200, 200))
     return img
 
 
-def timeline_image(segments, duration: float, width: int = 1200, row_h: int = 28, title: str = "") -> np.ndarray:
-    """One bar per track across the clip, coloured by state; ticks every 5 s."""
-    ids = sorted({s.track_id for s in segments})
-    left, top = 80, 40
+def timeline_image(
+    segments, duration: float, width: int = 1200, row_h: int = 28, title: str = "", key=None
+) -> np.ndarray:
+    """One bar per row across the clip, coloured by state; ticks every 5 s.
+
+    `key(segment) -> row name`; default one row per track ("ID n").
+    """
+    key = key or (lambda s: f"ID {s.track_id}")
+    ids = sorted({key(s) for s in segments}, key=lambda k: (len(k), k))
+    left, top = 150, 40
     h = top + row_h * max(len(ids), 1) + 40
     img = np.full((h, width, 3), 255, np.uint8)
     span = width - left - 20
@@ -145,8 +177,8 @@ def timeline_image(segments, duration: float, width: int = 1200, row_h: int = 28
         cv2.putText(img, title, (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 1, cv2.LINE_AA)
     for row, tid in enumerate(ids):
         y = top + row * row_h
-        cv2.putText(img, f"ID {tid}", (10, y + row_h - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 1, cv2.LINE_AA)
-        for s in (s for s in segments if s.track_id == tid):
+        cv2.putText(img, tid, (10, y + row_h - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 1, cv2.LINE_AA)
+        for s in (s for s in segments if key(s) == tid):
             cv2.rectangle(img, (x_of(s.start), y + 4), (max(x_of(s.end), x_of(s.start) + 1), y + row_h - 4),
                           STATE_COLOURS.get(s.state, (0, 0, 0)), -1)  # fmt: skip
     y_axis = top + row_h * max(len(ids), 1) + 4

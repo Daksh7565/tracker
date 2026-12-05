@@ -12,7 +12,7 @@ sample video/
 .env.*
 !.env.example
 
-# Model files (re-created by scripts/export_models.py)
+# Model files (re-created by scripts/export_models.py and scripts/download_face_models.py)
 weights/
 *.onnx
 *.pt
@@ -25,6 +25,10 @@ sample video/
 *.avi
 *.mov
 outputs/
+
+# Face galleries are biometric data: never commit them, wherever they are saved
+gallery*/
+embeddings.npz
 
 # Frontend
 node_modules/

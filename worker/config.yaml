@@ -55,8 +55,15 @@ filters:
     window_seconds: 4
 
 faces:
+  detector: face_detection_yunet_2023mar.onnx    # in worker/weights (scripts/download_face_models.py)
+  recognizer: face_recognition_sface_2021dec.onnx
   collect_seconds: 10     # look for good faces in a new track's first 10 s
-  faces_per_track: 5
+  check_every_seconds: 0.3
+  late_check_seconds: 1   # after that, keep looking once a second if no face was found yet
+  faces_per_track: 5      # keep the best 5 by quality
+  faces_to_decide: 3      # a confident match needs 3 faces (or the end of the window)
+  min_face_px: 24         # faces narrower than this are too small to trust
+  min_quality: 0.10       # detection score x size x sharpness x front-facing, 0..1 (step 4: 0.10-0.25 still separates people)
   match_min_cosine: 0.363 # OpenCV's suggested SFace threshold
   match_min_margin: 0.05  # best match must beat the second best by this much
   gallery_max_per_person: 10

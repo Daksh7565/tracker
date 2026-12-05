@@ -55,3 +55,43 @@ class Timeline:
         for s in segments if segments is not None else self.closed:
             out[s.track_id][s.state] += s.duration
         return {k: dict(v) for k, v in out.items()}
+
+
+@dataclass
+class PersonSegment:
+    person: str | None  # None = unidentified
+    track_id: int
+    state: str
+    start: float
+    end: float
+
+    @property
+    def duration(self) -> float:
+        return self.end - self.start
+
+
+def merge_by_person(segments: list[Segment], owner: dict[int, str]) -> list[PersonSegment]:
+    """Track segments -> person segments.
+
+    A person's "away" ends when they come back under a new track. Unidentified tracks keep their
+    working/phone/idle time, but not "away": we can't know who left.
+    """
+    by_person: dict[str | None, list[Segment]] = defaultdict(list)
+    for s in segments:
+        by_person[owner.get(s.track_id)].append(s)
+    out: list[PersonSegment] = []
+    for person, segs in by_person.items():
+        segs = sorted(segs, key=lambda s: (s.start, s.track_id))
+        if person is None:
+            out += [PersonSegment(None, s.track_id, s.state, s.start, s.end) for s in segs if s.state != "away"]
+            continue
+        last_end = float("-inf")
+        for i, s in enumerate(segs):
+            start = max(s.start, last_end)
+            end = s.end
+            if s.state == "away" and i + 1 < len(segs):
+                end = min(end, segs[i + 1].start)  # back again
+            if end > start:
+                out.append(PersonSegment(person, s.track_id, s.state, start, end))
+                last_end = end
+    return sorted(out, key=lambda s: (s.person is None, str(s.person), s.start))
