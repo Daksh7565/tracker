@@ -13,7 +13,7 @@ import pytest
 
 from service.mapper import SegmentMapper, decode_vector, encode_vector, gallery_from_backend, person_message
 from service.outbox import Outbox
-from service.source import RealtimeSource, list_videos, resolve_uri
+from service.source import RealtimeSource, hide_password, list_videos, resolve_uri
 from vision.faces import Gallery
 
 T0 = datetime(2026, 12, 4, 9, 0, tzinfo=UTC)
@@ -214,3 +214,118 @@ def test_missing_video_and_relative_paths(tmp_path):
     assert resolve_uri("file", "a.mp4", tmp_path) == str(tmp_path / "a.mp4")
     assert resolve_uri("file", str(tmp_path / "b.mp4"), "/elsewhere") == str(tmp_path / "b.mp4")
     assert resolve_uri("rtsp", "rtsp://cam/1", tmp_path) == "rtsp://cam/1"
+
+
+# -- cameras on this computer (live sources) ---------------------------------------------------------------
+
+
+class FakeCamera:
+    """Stands in for cv2.VideoCapture on a camera: `frames` is a function of the frame number,
+    returning an image, or None once the camera stops."""
+
+    def __init__(self, frames, fps: float = 30.0) -> None:
+        self.frames, self.fps, self.n, self.released = frames, fps, 0, False
+
+    def get(self, prop):
+        return self.fps if prop == cv2.CAP_PROP_FPS else 0
+
+    def set(self, prop, value) -> bool:
+        return True
+
+    def isOpened(self) -> bool:
+        return not self.released
+
+    def grab(self) -> bool:
+        time.sleep(1 / self.fps)
+        self._img = None if self.released else self.frames(self.n)
+        self.n += 1
+        return self._img is not None
+
+    def retrieve(self):
+        return True, self._img
+
+    def release(self) -> None:
+        self.released = True
+
+
+def noise(n: int) -> np.ndarray:
+    return np.random.default_rng(n).integers(0, 255, (48, 64, 3), dtype=np.uint8)  # a new picture every frame
+
+
+def run_live(src: RealtimeSource, seconds: float) -> int:
+    """Read for up to `seconds` or until the source ends; the number of frames handed out."""
+    src.start()
+    got, deadline = 0, time.monotonic() + seconds
+    while time.monotonic() < deadline and not src.ended:
+        if src.read(timeout=0.2):
+            got += 1
+    src.stop()
+    return got
+
+
+def test_live_camera_reads_on_the_clock():
+    src = RealtimeSource("cam", 10, live=True, opener=lambda: FakeCamera(noise), label="camera 'Webcam'")
+    got = run_live(src, 1.0)
+    assert 7 <= got <= 11 and src.error is None  # 10 a second from a 30 fps camera
+
+
+def test_live_camera_that_stops_is_opened_again():
+    opened = []
+
+    def opener():
+        # the first camera object dies after 5 frames; the second one works
+        cam = FakeCamera((lambda n: noise(n) if n < 5 else None) if not opened else noise)
+        opened.append(cam)
+        return cam
+
+    src = RealtimeSource("cam", 10, live=True, opener=opener, label="camera 'Webcam'", stall_seconds=2)
+    got = run_live(src, 1.5)
+    assert len(opened) == 2 and src.error is None and got >= 8
+
+
+def test_live_camera_gone_for_good_ends_with_an_error():
+    calls = []
+
+    def opener():
+        calls.append(1)
+        if len(calls) > 1:
+            raise OSError("camera 'Webcam' is not connected to this computer")
+        return FakeCamera(lambda n: noise(n) if n < 3 else None)
+
+    src = RealtimeSource("cam", 10, live=True, opener=opener, label="camera 'Webcam'", stall_seconds=0.6)
+    run_live(src, 3)
+    assert src.ended and src.error == "camera 'Webcam' stopped sending pictures"
+
+
+def test_a_still_picture_counts_as_stopped():
+    """OBS's Virtual Camera sends a still placeholder while OBS isn't feeding it."""
+    still = noise(0)
+    src = RealtimeSource("cam", 10, live=True, opener=lambda: FakeCamera(lambda n: still),
+                         label="camera 'OBS Virtual Camera'", stall_seconds=0.6)  # fmt: skip
+    run_live(src, 3)
+    assert src.ended and src.error.startswith("camera 'OBS Virtual Camera' stopped sending pictures (the same picture")
+    assert "Start Virtual Camera" in src.error
+
+
+def test_cameras_are_listed_and_opened_by_name(monkeypatch):
+    from types import SimpleNamespace
+
+    import cv2_enumerate_cameras
+
+    from service import source
+
+    cams = [SimpleNamespace(index=0, name="USB Camera"), SimpleNamespace(index=1, name="OBS Virtual Camera"),
+            SimpleNamespace(index=2, name="USB Camera")]  # fmt: skip
+    monkeypatch.setattr(cv2_enumerate_cameras, "enumerate_cameras", lambda api: cams)
+    assert source.list_devices() == ["USB Camera", "OBS Virtual Camera", "USB Camera (2)"]
+    opened = []
+    monkeypatch.setattr(source.cv2, "VideoCapture", lambda i, api: opened.append(i) or FakeCamera(noise))
+    source.open_device("USB Camera (2)")
+    assert opened == [2]  # the second camera with that name
+    with pytest.raises(OSError, match="not connected to this computer"):
+        source.open_device("Iriun Webcam")
+
+
+def test_rtsp_passwords_stay_out_of_messages():
+    assert hide_password("rtsp://admin:secret@10.0.0.5:554/stream") == "rtsp://10.0.0.5:554/stream"
+    assert hide_password("rtsp://10.0.0.5/stream") == "rtsp://10.0.0.5/stream"

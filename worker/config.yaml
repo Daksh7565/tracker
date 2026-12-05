@@ -18,8 +18,8 @@ models:
     classes: [cell phone, laptop, keyboard, mouse, tv]   # COCO names; "tv" = monitor
 
 pipeline:
-  process_fps: 10
-  preview_fps: 5
+  process_fps: 30
+  preview_fps: 10
   preview_width_px: 640
 
 tracker:                  # ByteTrack; tuned in plan step 2

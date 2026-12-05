@@ -77,7 +77,7 @@ cd backend
 .venv\Scripts\python -m alembic upgrade head                        # create or update the tables
 .venv\Scripts\python -m app.cli create-admin --email you@example.com  # asks for a password (12+ characters)
 .venv\Scripts\python -m uvicorn app.main:create_app --factory --port 8765 --reload
-.venv\Scripts\python -m pytest                                      # 34 tests, on a throwaway SQLite file
+.venv\Scripts\python -m pytest                                      # 40 tests, on a throwaway SQLite file
 ```
 
 The API docs are at http://127.0.0.1:8765/docs while it runs. Port 8765 is used because 8000 and 8001 are taken on this laptop.
@@ -127,13 +127,17 @@ npm install        # first time only
 npm run dev        # then open http://localhost:3000 and log in with the admin email and password
 ```
 
+http://localhost:3000 opens the Home page, which explains how the tracker works and needs no login. Its **Log in** button leads to the dashboard. The pages after login are Live, People, Overview and Cameras.
+
 The dashboard talks to `http://127.0.0.1:8765` unless `NEXT_PUBLIC_API_URL` says otherwise. The backend's `FRONTEND_ORIGIN` must include the dashboard's address (`http://localhost:3000` here).
 
 `npm run build` writes the dashboard as a static site to `frontend\out\`, for Render later. The backend address is fixed at build time, so set it first: `$env:NEXT_PUBLIC_API_URL = "https://<your backend>"; npm run build`.
 
 **End-to-end test** (Playwright, a real browser). It needs the backend, a worker and the dashboard already running, and an admin login.
-- It adds two cameras, "E2E Desk B" and "E2E Desk C", on clips 3253209 and 9883925.
+- It starts on the Home page and logs in from there.
+- It adds two cameras, "E2E Desk B" and "E2E Desk C", on clips 3253209 and 9883925, and checks that the form refuses a third with the same name as one of them.
 - It plays both, and checks each page against the API.
+- A second test opens every page at phone width and checks that none is wider than the screen.
 - It was run against the static build; `npm run dev` should also work, but that is untested.
 
 ```powershell
@@ -146,5 +150,34 @@ cd ..\backend; .venv\Scripts\python -m app.cli purge-camera --name "E2E Desk B" 
 ```
 
 The purge removes the test cameras, their time, and anyone seen only on them.
+
+## Live cameras (plan step 7b)
+
+For testing, the worker can track a camera plugged into its own computer: the laptop webcam, a phone camera app such as Iriun, or OBS Virtual Camera. Colab has no camera, so this works only with the worker on the laptop.
+
+After pulling this step, update once:
+
+```powershell
+cd backend; .venv\Scripts\python -m alembic upgrade head; cd ..        # migrations 0002 and 0003 (already done on Neon dev)
+worker\.venv\Scripts\python -m pip install -r worker\requirements.txt  # adds cv2-enumerate-cameras, which lists the cameras
+```
+
+Then restart the backend and the worker. The worker's log lists the cameras it found:
+- **To add one:** on the Cameras page, click Add camera, then choose **Live camera** and pick it from the menu.
+- **For OBS:** set up a scene in OBS, then click **Start Virtual Camera** (bottom right) before starting the camera in the dashboard.
+
+If a camera sends no pictures, or the same picture, for 10 s, the session ends with "camera '…' stopped sending pictures". The Live page says so, and which worker ran it.
+
+**End-to-end test with OBS** (`frontend/e2e/live-camera.spec.ts`).
+- **Setup:** OBS plays a clip, and its Virtual Camera is started.
+- **What it does:** it adds "E2E Live", starts it, then closes OBS and checks that the session ends with that message.
+- **Before a re-run:** start the Virtual Camera again.
+
+```powershell
+cd frontend
+$env:E2E_DEVICE = "OBS Virtual Camera"; $env:E2E_DEVICE_STOP = "C:\Windows\System32\taskkill.exe /IM obs32.exe /F"   # obs64.exe on 64-bit OBS
+npx playwright test live-camera                       # plus E2E_EMAIL and E2E_PASSWORD as above
+cd ..\backend; .venv\Scripts\python -m app.cli purge-camera --name "E2E Live" --yes
+```
 
 Results of each step are in `docs/results/`.

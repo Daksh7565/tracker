@@ -8,12 +8,13 @@ The system watches one camera at a time, finds each person, and decides every mo
 
 **Phase 1 scope**
 
-- Input is office video files: free stock clips first, then our own office clips. No live cameras yet.
+- Input is office video files: free stock clips first, then our own office clips.
+- For testing, a camera plugged into the worker's computer can also be tracked (added at step 7b): a webcam, a phone camera app, or OBS Virtual Camera. Office cameras wait until people have agreed.
 - The models run on a Google Colab GPU; the laptop CPU is the fallback.
 - People are anonymous ("Person 3") but recognised again by face, across days.
 - One camera is tracked at a time.
 
-**Not in phase 1:** live cameras, alerts and AI-written summaries (both shown as "Coming soon"), names for people, several cameras at once, the phase 2 model.
+**Not in phase 1:** live office cameras, alerts and AI-written summaries (both shown as "Coming soon"), names for people, several cameras at once, the phase 2 model.
 
 ## 2. Architecture
 
@@ -55,7 +56,7 @@ The system watches one camera at a time, finds each person, and decides every mo
 
 | Part | Runs on | Job |
 |---|---|---|
-| Video source | Google Drive (phase 1) | Each video file is one "camera". Later: office cameras over RTSP. |
+| Video source | Google Drive (phase 1) | Each video file is one "camera". For testing, also a camera on the worker's computer (step 7b). Later: office cameras over RTSP. |
 | Worker | Colab GPU now; Modal or Vast.ai when live; laptop CPU as fallback | Reads the video, runs the models, tracks people, decides activity, recognises faces, sends results. |
 | Backend | Render Web Service | Admin login, REST API for the dashboard, WebSocket hub between the worker and browsers. The only part that writes to the database. |
 | Database | Neon Postgres | Cameras, sessions, people, face fingerprints, activity segments. `dev` branch for local work, `production` for deployed. Region: AWS US East 2 (Ohio), so Render services go in Ohio too. |
@@ -73,7 +74,7 @@ The system watches one camera at a time, finds each person, and decides every mo
 | Layer | Choice | Why |
 |---|---|---|
 | Languages | Python 3.13 locally, 3.12 on Colab (worker, backend), TypeScript (frontend) | One language for all the vision and server code |
-| Video input | OpenCV `VideoCapture` | Reads files now and RTSP cameras later with the same code |
+| Video input | OpenCV `VideoCapture`, plus `cv2-enumerate-cameras` to list cameras by name | Reads files, cameras on the worker's computer (DirectShow on Windows), and RTSP cameras later with the same code |
 | People + body points | YOLO11-pose (Ultralytics), exported to ONNX | 17 body points per person in one pass |
 | Objects | YOLO11 detect (COCO classes), exported to ONNX | Phone, laptop, keyboard, mouse, monitor |
 | Model runtime | ONNX Runtime with CUDA on NVIDIA GPUs; OpenVINO on the laptop's Intel GPU; ONNX Runtime as the CPU fallback | Same model files everywhere; Ultralytics is used only to export. Order measured in [step 1](results/step1-models.md) |
@@ -85,7 +86,7 @@ The system watches one camera at a time, finds each person, and decides every mo
 | Auth | One admin account, hashed password, JWT bearer token; a separate token for the worker | Enough for an internal tool |
 | Database | Neon Postgres | Survives restarts, free tier, branches for dev and main |
 | Frontend | Next.js (static export), Tailwind CSS, Recharts | Static files host free on Render |
-| Live preview | JPEG frames over WebSocket, about 5 a second, 640 px wide | Simple, and works through Render |
+| Live preview | JPEG frames over WebSocket, about 10 a second, 640 px wide | Simple, and works through Render |
 | Hosting | Render (backend + frontend), Neon (database), Colab (worker) | One platform for both apps |
 | Tooling | Git, pytest, ruff, npm | Tests and linting |
 
@@ -112,7 +113,7 @@ For each processed frame, the pipeline does this:
 7. **Smoother** → the person's state changes only after the new label has held for a few seconds.
 8. **Identity and time** → the track is linked to a person by face (section 6). When a person's state changes, the old time segment closes and a new one opens, and both go to the backend.
 
-Alongside these steps, the worker sends the live state of everyone in view once a second. It also sends a preview frame with boxes and labels about 5 times a second.
+Alongside these steps, the worker sends the live state of everyone in view once a second. It also sends a preview frame with boxes and labels about 10 times a second.
 
 ## 5. Activity states and rules
 
@@ -146,7 +147,7 @@ Distances are measured in body scales (about one shoulder width), so the same va
 
 | Setting | Start value |
 |---|---|
-| Processing rate | 10 frames a second |
+| Processing rate | up to 30 frames a second (raised from 10 on 2026-12-05; the laptop manages about 10; Colab's T4 not yet measured at this setting) |
 | Object model | every 2nd frame |
 | Dwell before a state change | 3 s (phone: 2 s) |
 | Reach to a work object | 1.5 body scales from a wrist |
@@ -157,7 +158,7 @@ Distances are measured in body scales (about one shoulder width), so the same va
 | Face collection window | first 10 s of a new track, a check every 0.3 s; then once a second until a face is found |
 | Face quality | at least 0.10 (detection score × size × sharpness × front-facing) and 24 px wide |
 | Face match | cosine ≥ 0.363 (OpenCV's suggested value for SFace), 0.05 ahead of the runner-up; needs 3 faces, or the end of the window |
-| Preview stream | 5 frames a second, 640 px wide |
+| Preview stream | 10 frames a second (5 until 2026-12-05), 640 px wide |
 | Away cap ("left for the day") | away counts for at most 30 min per absence |
 | Worker lost | no heartbeat for 60 s |
 
@@ -209,8 +210,8 @@ IDs are UUIDs created by whichever part makes the row, so the worker can create 
 | Table | Main columns |
 |---|---|
 | `users` | id, email, password_hash, created_at |
-| `cameras` | id, name, source_type (`file` / `rtsp`), source_uri, is_active (false = removed from the list) |
-| `sessions` | id, camera_id, status (`starting` / `running` / `ended`), started_at, ended_at, end_reason (`stopped` / `switched` / `video_ended` / `worker_lost` / `error`), last_heartbeat_at, error |
+| `cameras` | id, name (unique among the cameras in the list, case ignored; a removed camera's name can be used again), source_type (`file` / `device` / `rtsp`), source_uri, is_active (false = removed from the list). For `device`, source_uri is the camera's name on the worker's computer, e.g. `OBS Virtual Camera` |
+| `sessions` | id, camera_id, status (`starting` / `running` / `ended`), started_at, ended_at, end_reason (`stopped` / `switched` / `video_ended` / `worker_lost` / `error`), last_heartbeat_at, error, worker_id and worker_device (which worker ran it, e.g. `laptop`, `ov-gpu, yolo11s`) |
 | `persons` | id, label ("Person 3"), thumbnail (small JPEG), first_seen_at, last_seen_at |
 | `face_embeddings` | id, person_id, vector (128 float32), quality, created_at |
 | `activity_segments` | id (set by the worker), person_id (null = unidentified), session_id, camera_id, state, started_at, ended_at (null = still open) |
@@ -231,14 +232,14 @@ Writes are **idempotent**: the worker gives each segment its own ID, so a segmen
 
 | Direction | Message | Contents |
 |---|---|---|
-| worker → backend | `hello` | Must be the first message. Worker id, version, device (GPU or CPU), the session it is still running after a reconnect (if any), and the video files in its `VIDEO_DIR` |
-| worker → backend | `videos` | The video file list again, whenever the folder changes (checked every 30 s). The backend passes it to browsers in `status`, for the Cameras page's video menu |
+| worker → backend | `hello` | Must be the first message. Worker id, version, device (GPU or CPU), the session it is still running after a reconnect (if any), the video files in its `VIDEO_DIR`, and the names of the cameras on its computer |
+| worker → backend | `videos` / `devices` | The video file list or the camera list again, whenever it changes (checked every 30 s). The backend passes both to browsers in `status`, for the Cameras page's menus |
 | worker → backend | `heartbeat` | every 5 s: session id, fps, queue size |
 | worker → backend | `started` / `video_ended` / `error` | session id; `started` gives the worker's clock at video time 0 |
 | worker → backend | `person_created` / `person_updated` | person id, label, thumbnail, all of their current fingerprints (base64 of 128 float32) |
 | worker → backend | `segment_opened` / `segment_closed` | segment id, session id, person id (null = unidentified), state, times |
 | worker → backend | `live_state` | once a second: people in view, their state, time in that state. Passed to browsers as sent |
-| worker → backend | preview frame | a binary message of JPEG bytes, about 5 a second |
+| worker → backend | preview frame | a binary message of JPEG bytes, about 10 a second |
 | backend → worker | `start` / `stop` | session id, camera source, settings, and the gallery with `next_number` (so labels carry on) |
 | backend → worker | `ack` / `nack` | Every person and segment message carries a `msg_id`. `ack` lists the ones saved; the worker deletes them from its buffer. `nack` means it can never be saved (drop it), or with `retry: true` that the database was unavailable (send it again later) |
 
@@ -251,20 +252,22 @@ Person and segment messages are saved by **one saver queue** in the backend: in 
 - **The worker loses its connection** (a Colab hiccup, or the backend asleep on Render's free plan). It keeps working and buffers results, retrying after 1, 2, 4 … up to 30 s. Once reconnected it sends everything, and acks prevent duplicates. Live state and preview frames made while offline are dropped. The buffer holds 100,000 messages; past that the oldest are dropped and logged. Reconnecting to the running session counts as a heartbeat.
 - **No heartbeat for 60 s.** The backend ends the session as `worker_lost` and closes open segments at the last heartbeat. If the worker later comes back to an ended session, it stops and waits for a new `start`. Anything it still sends for that session is kept only up to the session's end.
 - **The worker restarts** (says `hello` with no session while the backend thinks one is running). The session ends as `worker_lost`; the admin clicks Start again.
-- **A second worker connects.** The newest connection wins and the older one is closed.
+- **A second worker connects.** The newest connection wins. The older one is closed with code 4000 ("replaced by worker <id>") and stops rather than reconnecting, so two workers never take turns knocking each other off.
 - **A video file ends.** The session ends as `video_ended`. For demos, a `loop` setting can replay the file.
+- **A live camera stops** (unplugged, taken by another app, or OBS closed). If no picture comes, the worker tries to reopen the camera for 10 s. If the same picture repeats for 10 s, which is what OBS Virtual Camera sends once OBS closes, it gives up without reopening. Either way the session ends as `error` with "camera '<name>' stopped sending pictures".
 - **The dashboard is closed.** Tracking carries on; the dashboard only starts, stops and watches.
 
 ## 9. Dashboard screens
 
 | Screen | Shows |
 |---|---|
+| Home (`/`, no login) | What the tracker does, for someone new: a drawn picture of the Live page (made-up figures), the five steps from camera to dashboard (animated, or step through them), the four states and the active % formula, and what is and isn't kept. A "Log in" button, or "Open dashboard" when already logged in |
 | Login | Admin email and password |
-| Live | The camera list, each with a Start/Stop toggle (one active at a time); the live preview with boxes and labels; a side panel of people in view with their state and timer |
-| People | A card per person: face thumbnail, label, current state, today's working / phone / idle / away time, active % |
+| Live | The camera list, each with a Start/Stop toggle (one active at a time); the live preview with boxes and labels, under a bar with the camera's name, a LIVE tag for a live camera, the timer and the fps; a side panel of people in view with their state and timer; after a run, how it ended and which worker ran it |
+| People | A card per person: face thumbnail, label, current state, the day's working / phone / idle / away time, active % |
 | Person detail | The day as coloured timeline bars per state; daily totals for the last 7 or 30 days |
-| Overview | Today's totals for everyone, active vs inactive, people ranked by active % |
-| Cameras | Add or edit a camera: its name and video source. A video file is picked from the list the worker reports, or typed |
+| Overview | The day's totals for everyone as five tiles (active %, then each state), each with its last-7-days trend line; the active % tile also shows the change against the earlier days' average. Below, people ranked by active % |
+| Cameras | Add or edit a camera: its name and source. A video file or a live camera on the worker's computer is picked from the lists the worker reports, or typed; an RTSP address is typed. Names must be unique (any case) |
 | Alerts | "Coming soon" |
 | AI summaries | "Coming soon" |
 
@@ -273,9 +276,18 @@ Person and segment messages are saved by **one saver queue** in the backend: in 
 - **A static site.** `npm run build` writes plain files to `frontend/out/`, with no server of its own. The backend address is baked in at build time from `NEXT_PUBLIC_API_URL` (default `http://127.0.0.1:8765`). Because the pages are made before any person exists, a person's page is `/person/?id=…&date=…`, not `/person/<id>`.
 - **Login.** The login token is kept in the browser's local storage for its 12 hours, so it survives new tabs and restarts. Any 401 from the API, or the live link closing with code 4401, logs out.
 - **Live data.** One `/ws/live` link per tab gives the status, `live_state` and preview frames. It reconnects after 1–10 s. The other pages read the API and refresh every 10 s while they show today.
+- **Trends.** Overview's trend lines come from `GET /api/overview/daily?days=7` (1 to 90 days): everyone's totals per day, the same shape as a person's daily totals. A day with nothing tracked counts as 0:00 for each state, but has no active % (a gap, not 0 %).
 - **Time.** Days, times and "today" are in the browser's timezone, which is sent to the API with each request.
-- **Light theme only; laptop first.** On a phone the sidebar becomes a row of links under the top bar and wide tables scroll sideways: usable, not polished.
-- **State colours**, the same in the dashboard and in the worker's preview boxes: working `#00b894`, on phone `#f47230`, idle `#257de0`, away `#c2c2c2`. They were checked with a colour-blindness validator, and the state's name is always written next to the colour. Each chart has a table view with the same numbers.
+- **Look** (redesigned at step 7c). Light theme only, laptop first:
+  - a navy sidebar; one brand colour, violet `#5b45e0`, used for buttons, links, the logo and the active % trend;
+  - the Inter font, bundled into the build, so nothing is fetched from Google when the page opens.
+- **Phones.** The sidebar becomes a row of links under the top bar. The Cameras list stacks each camera. Overview's ranking table scrolls sideways.
+- **Loading and notices.**
+  - While a page waits for data it shows grey placeholder shapes, and screen readers hear "Loading…".
+  - Short notices (toasts) confirm actions such as starting, stopping, adding or removing a camera.
+  - A notice also appears on any page when a session ends by itself: camera error, video ended, or the worker gone.
+  - Notices only repeat what a page already shows. For example, the Live page's "Last run" line gives the same error.
+- **State colours**, the same in the dashboard and in the worker's preview boxes: working `#00b894`, on phone `#f47230`, idle `#257de0`, away `#c2c2c2`. They were checked with a colour-blindness validator, and the state's name is always written next to the colour. Each chart has a table view with the same numbers. Each trend line lists every day's value for screen readers, and shows it on hover or with the arrow keys.
 
 ## 10. Risks, limits and phase 2
 

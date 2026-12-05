@@ -24,7 +24,7 @@ from vision.pipeline import Pipeline
 
 from .mapper import SegmentMapper, gallery_from_backend, person_message
 from .settings import WORKER_DIR, Settings
-from .source import RealtimeSource, resolve_uri
+from .source import RealtimeSource, open_device, resolve_uri
 
 log = logging.getLogger("session")
 
@@ -97,10 +97,14 @@ class SessionRunner(threading.Thread):
 
     def _run(self) -> None:
         cam, opts = self.cmd["camera"], self.cmd.get("settings") or {}
-        uri = resolve_uri(cam["source_type"], cam["source_uri"], self.settings.video_dir)
+        kind = cam["source_type"]
+        uri = resolve_uri(kind, cam["source_uri"], self.settings.video_dir)
         try:
-            source = RealtimeSource(uri, self.process_fps, live=cam["source_type"] == "rtsp",
-                                    loop=bool(opts.get("loop")))  # fmt: skip
+            if kind == "device":  # a camera on this computer, by name
+                source = RealtimeSource(uri, self.process_fps, live=True, label=f"camera {uri!r}",
+                                        opener=lambda: open_device(uri))  # fmt: skip
+            else:
+                source = RealtimeSource(uri, self.process_fps, live=kind == "rtsp", loop=bool(opts.get("loop")))
         except OSError as e:
             self._error(str(e))
             return
@@ -114,16 +118,22 @@ class SessionRunner(threading.Thread):
         source.start()
         self.sink.control({"type": "started", "session_id": self.session_id, "started_at": t0.isoformat()}, False)
         mapper = SegmentMapper(self.session_id, t0, self.sink.stored)
-        log.info("session %s: playing %s (%s people known)", self.session_id, uri, len(gallery))
+        log.info("session %s: playing %s (%s people known)", self.session_id, source.label, len(gallery))
 
         t_last, last_live, last_preview = 0.0, float("-inf"), float("-inf")
+        last_item, stalled = time.monotonic(), None
         try:
             while not self._stop_requested.is_set():
                 item = source.read(timeout=1.0)
                 if item is None:
                     if source.ended:
                         break
+                    # A backstop for a camera driver that hangs instead of failing.
+                    if source.live and time.monotonic() - last_item > source.stall_seconds + 5:
+                        stalled = f"{source.label} stopped sending pictures"
+                        break
                     continue
+                last_item = time.monotonic()
                 t, frame = item
                 r = pipe.process(t, frame)
                 t_last = t
@@ -154,8 +164,8 @@ class SessionRunner(threading.Thread):
         mapper.close_all(t_last)
         if self._stop_requested.is_set():
             log.info("session %s: stopped at video time %.1f s", self.session_id, t_last)
-        elif source.error:
-            self._error(f"reading {uri} failed: {source.error}")
+        elif stalled or source.error:
+            self._error(stalled or (source.error if source.live else f"reading {source.label} failed: {source.error}"))
         else:
             log.info("session %s: video ended at %.1f s", self.session_id, t_last)
             self.sink.control({"type": "video_ended", "session_id": self.session_id, "at": mapper.at(t_last)}, True)

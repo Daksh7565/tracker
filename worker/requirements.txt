@@ -7,4 +7,5 @@ openvino>=2024.6
 scipy>=1.13
 pyyaml>=6.0
 websockets>=13.0
+cv2-enumerate-cameras>=1.4  # names of the cameras on this computer (Cameras page); optional, not needed on Colab
 pytest>=8.0

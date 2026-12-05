@@ -22,12 +22,13 @@ from sqlalchemy import (
     Text,
     TypeDecorator,
     Uuid,
+    func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 STATES = ("working", "phone", "idle", "away")
 ACTIVE_STATES = ("working",)
-SOURCE_TYPES = ("file", "rtsp")
+SOURCE_TYPES = ("file", "rtsp", "device")  # device: a camera plugged into the worker's computer
 SESSION_STATUSES = ("starting", "running", "ended")
 END_REASONS = ("stopped", "switched", "video_ended", "worker_lost", "error")
 EMBEDDING_BYTES = 128 * 4  # SFace: 128 float32
@@ -101,6 +102,11 @@ class Camera(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
+# Two cameras in the list can't share a name, whatever the case. A removed camera's name can be used again.
+Index("uq_cameras_active_name", func.lower(Camera.name), unique=True,
+      postgresql_where=Camera.is_active, sqlite_where=Camera.is_active)  # fmt: skip
+
+
 class TrackingSession(Base):
     """One run of one camera, from Start to Stop. Named `sessions` in the database."""
 
@@ -118,6 +124,8 @@ class TrackingSession(Base):
     end_reason: Mapped[str | None] = mapped_column(String(20))
     last_heartbeat_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     error: Mapped[str | None] = mapped_column(Text)
+    worker_id: Mapped[str | None] = mapped_column(String(100))  # which worker ran it, e.g. "laptop" or "colab"
+    worker_device: Mapped[str | None] = mapped_column(String(100))  # its runtime and model, e.g. "ort-cuda, yolo11m"
 
     camera: Mapped[Camera] = relationship()
 

@@ -1,19 +1,27 @@
 @import "tailwindcss";
 
-/* Light theme only (decided for step 7). Chart chrome and ink follow the dataviz reference palette.
+/* Light theme only (decided for step 7). The redesign (2026-12-05) adds a navy sidebar and one brand
+   colour, a violet kept well away from the four state hues so it never reads as a state.
    State colours: three validated categorical hues plus a neutral for away, chosen because every pair
    stays apart under colour blindness (validate_palette.js --pairs all). Always shown with a label. */
 @theme {
-  --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: var(--font-inter), system-ui, -apple-system, "Segoe UI", sans-serif;
 
   --color-surface: #ffffff;
-  --color-page: #f9f9f9;
-  --color-ink: #191919;
-  --color-ink-2: #666666;
+  --color-page: #f5f6f8;
+  --color-ink: #0f172a;
+  --color-ink-2: #5d6676;
   --color-grid: #e7e7e7;
   --color-axis: #c2c2c2;
-  --color-hairline: rgba(11, 11, 11, 0.1);
-  --color-wash: #f2f2f2;
+  --color-hairline: rgba(15, 23, 42, 0.1);
+  --color-wash: #f1f3f6;
+
+  --color-brand: #5b45e0;
+  --color-brand-hover: #4a35c8;
+  --color-brand-soft: #efecfd;
+  --color-nav: #0c1427;
+  --color-nav-2: #16213a;
+  --color-nav-ink: #9ba6bb;
 
   --color-working: #00b894;
   --color-idle: #257de0;
@@ -24,10 +32,28 @@
   --color-good-text: #006c10;
   --color-critical: #dc3c3d;
   --color-warning: #fbb315;
+
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --shadow-float: 0 24px 48px -12px rgba(15, 23, 42, 0.25);
+
+  /* The Home page's flow: the line from one step to the next fills over one step's time. */
+  --animate-flow: flow-fill var(--flow-step, 3.2s) linear forwards;
+
+  @keyframes flow-fill {
+    from { width: 0%; }
+    to { width: 100%; }
+  }
 }
 
 html {
   color-scheme: light;
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
 }
 
 body {
@@ -38,4 +64,12 @@ body {
 
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+
+/* The faint grid behind the Home page's hero. */
+.bg-grid {
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.05) 1px, transparent 1px);
+  background-size: 48px 48px;
 }

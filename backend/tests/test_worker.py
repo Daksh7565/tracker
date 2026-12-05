@@ -98,7 +98,7 @@ def test_start_needs_a_worker(client, auth, camera):
 def test_status_shows_worker_and_session(client, auth, camera):
     assert client.get("/api/status", headers=auth).json() == {"worker": {"connected": False, "worker_id": None,
         "version": None, "device": None, "connected_at": None, "last_heartbeat_at": None, "fps": None,
-        "queue": None, "videos": []}, "session": None}  # fmt: skip
+        "queue": None, "videos": [], "devices": []}, "session": None}  # fmt: skip
     ws = connect(client)
     sid = running(client, auth, ws, camera["id"], ago(10))
     ws.send_json({"type": "heartbeat", "session_id": sid, "fps": 9.5, "queue": 0})
@@ -106,7 +106,10 @@ def test_status_shows_worker_and_session(client, auth, camera):
     st = client.get("/api/status", headers=auth).json()
     assert st["worker"]["connected"] and st["worker"]["worker_id"] == "test-worker" and st["worker"]["fps"] == 9.5
     assert st["session"]["status"] == "running" and st["session"]["camera_name"] == "Desk cam"
+    assert (st["session"]["worker_id"], st["session"]["worker_device"]) == ("test-worker", "cpu")
     close(ws)
+    s = client.get("/api/sessions", headers=auth).json()[0]  # still known once the worker has gone
+    assert (s["id"], s["worker_id"], s["worker_device"]) == (sid, "test-worker", "cpu")
 
 
 def test_worker_reports_its_videos(client, auth):
@@ -122,6 +125,31 @@ def test_worker_reports_its_videos(client, auth):
     assert "videos" in send_nack(ws, {"type": "videos", "videos": ["x" * 501], "msg_id": None})
     close(ws)
     assert client.get("/api/status", headers=auth).json()["worker"]["videos"] == []
+
+
+def test_worker_reports_its_cameras(client, auth):
+    ws = connect(client)
+    ws.send_json(hello() | {"devices": ["Integrated Webcam", "OBS Virtual Camera"]})
+    send_nack(ws, {"type": "nope", "msg_id": None})
+    assert client.get("/api/status", headers=auth).json()["worker"]["devices"] == ["Integrated Webcam",
+                                                                                   "OBS Virtual Camera"]  # fmt: skip
+    ws.send_json({"type": "devices", "devices": ["Integrated Webcam"]})
+    send_nack(ws, {"type": "nope", "msg_id": None})
+    assert client.get("/api/status", headers=auth).json()["worker"]["devices"] == ["Integrated Webcam"]
+    assert "devices" in send_nack(ws, {"type": "devices", "devices": ["x" * 201], "msg_id": None})
+    close(ws)
+    assert client.get("/api/status", headers=auth).json()["worker"]["devices"] == []
+
+
+def test_a_camera_on_the_worker_is_started_by_name(client, auth):
+    r = client.post("/api/cameras", headers=auth,
+                    json={"name": "Webcam", "source_type": "device", "source_uri": "OBS Virtual Camera"})  # fmt: skip
+    assert r.status_code == 201, r.text
+    ws = connect(client)
+    msg = start(client, auth, ws, r.json()["id"])
+    assert msg["camera"]["source_type"] == "device" and msg["camera"]["source_uri"] == "OBS Virtual Camera"
+    bad = client.post("/api/cameras", headers=auth, json={"name": "X", "source_type": "usb", "source_uri": "0"})
+    assert bad.status_code == 422
 
 
 # -- a whole session -------------------------------------------------------------------------------------
@@ -361,7 +389,7 @@ def test_newer_worker_replaces_older(client, auth, camera):
     b = connect(client)
     with pytest.raises(WebSocketDisconnect) as e:
         a.receive_text()
-    assert e.value.code == 4000
+    assert e.value.code == 4000 and e.value.reason == "replaced by worker test-worker"  # the old one stops
     close(a)  # the old client answers the close
     start(client, auth, b, camera["id"])  # commands go to the new one
 

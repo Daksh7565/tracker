@@ -118,17 +118,28 @@ def daily(person_id: uuid.UUID, days: int = Query(7, ge=1, le=90), q: DayQuery =
           db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):  # fmt: skip
     """Totals per day for the `days` days ending on `date` (oldest first)."""
     p = _get_person(db, person_id)
-    cap, now = _cap(settings), datetime.now(UTC)
+    return _daily(db, q, days, _cap(settings), person_id=p.id)
+
+
+def _daily(db: Session, q: DayQuery, days: int, cap: timedelta, person_id: uuid.UUID | None = None) -> DailyOut:
+    """Totals per day for the `days` days ending on `q.day`: one person's, or everyone's (Unidentified too)."""
     first = q.day - timedelta(days=days - 1)
     lo, _ = reports.day_window(first, q.tz)
     _, hi = reports.day_window(q.day, q.tz)
-    spans = reports.to_spans(reports.load_segments(db, lo, hi, cap, person_id=p.id), now, cap)
+    spans = reports.to_spans(reports.load_segments(db, lo, hi, cap, person_id=person_id), datetime.now(UTC), cap)
     out = []
     for i in range(days):
         d = first + timedelta(days=i)
         dlo, dhi = reports.day_window(d, q.tz)
         out.append(DayTotals(date=d.isoformat(), totals=reports.totals(reports.clip(spans, dlo, dhi))))
     return DailyOut(timezone=q.tz_name, days=out)
+
+
+@router.get("/overview/daily", response_model=DailyOut)
+def overview_daily(days: int = Query(7, ge=1, le=90), q: DayQuery = Depends(), db: Session = Depends(get_db),
+                   settings: Settings = Depends(get_settings)):  # fmt: skip
+    """Everyone's totals per day for the `days` days ending on `date` (oldest first): the Overview's trends."""
+    return _daily(db, q, days, _cap(settings))
 
 
 @router.get("/overview", response_model=OverviewOut)

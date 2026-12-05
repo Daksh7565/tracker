@@ -47,10 +47,13 @@ export type OverviewOut = {
   unidentified: Totals;
 };
 
+// device: a camera plugged into the worker's computer (webcam, phone-as-webcam, OBS Virtual Camera), by name.
+export type SourceType = "file" | "device" | "rtsp";
+
 export type Camera = {
   id: string;
   name: string;
-  source_type: "file" | "rtsp";
+  source_type: SourceType;
   source_uri: string;
   is_active: boolean;
   running: boolean;
@@ -66,6 +69,8 @@ export type Session = {
   end_reason: string | null; // stopped | switched | video_ended | worker_lost | error
   last_heartbeat_at: string | null;
   error: string | null;
+  worker_id?: string | null; // the worker that ran it ("laptop", "colab"); missing from older backends
+  worker_device?: string | null; // its runtime and model, e.g. "ort-cuda, yolo11m"
 };
 
 export type Worker = {
@@ -78,6 +83,7 @@ export type Worker = {
   fps: number | null;
   queue: number | null;
   videos: string[];
+  devices?: string[]; // cameras on the worker's computer, by name; missing from older backends
 };
 
 export type Status = { worker: Worker; session: Session | null };

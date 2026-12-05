@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
 State = Literal["working", "phone", "idle", "away"]
 
@@ -38,15 +38,21 @@ class UserOut(BaseModel):
     email: str
 
 
+SourceType = Literal["file", "rtsp", "device"]  # device: a camera on the worker's computer, by its name
+
+
+CameraName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
 class CameraIn(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
-    source_type: Literal["file", "rtsp"] = "file"
+    name: CameraName  # unique among the cameras in the list, case ignored (409 otherwise)
+    source_type: SourceType = "file"
     source_uri: str = Field(min_length=1, max_length=2000)
 
 
 class CameraPatch(BaseModel):
-    name: str | None = Field(None, min_length=1, max_length=100)
-    source_type: Literal["file", "rtsp"] | None = None
+    name: CameraName | None = None
+    source_type: SourceType | None = None
     source_uri: str | None = Field(None, min_length=1, max_length=2000)
     is_active: bool | None = None
 
@@ -75,6 +81,8 @@ class SessionOut(BaseModel):
     end_reason: str | None
     last_heartbeat_at: datetime | None
     error: str | None
+    worker_id: str | None = None  # the worker that ran it ("laptop", "colab"); None before this was recorded
+    worker_device: str | None = None  # its runtime and model, e.g. "ort-cuda, yolo11m"
 
 
 class WorkerOut(BaseModel):
@@ -87,6 +95,7 @@ class WorkerOut(BaseModel):
     fps: float | None = None
     queue: int | None = None
     videos: list[str] = []  # video files the worker can play (paths relative to its VIDEO_DIR)
+    devices: list[str] = []  # cameras plugged into the worker's computer, by name
 
 
 class StatusOut(BaseModel):
@@ -171,6 +180,7 @@ class _Msg(BaseModel):
 
 
 VideoList = Annotated[list[Annotated[str, Field(max_length=500)]], Field(max_length=1000)]
+DeviceList = Annotated[list[Annotated[str, Field(max_length=200)]], Field(max_length=50)]
 
 
 class Hello(_Msg):
@@ -180,6 +190,7 @@ class Hello(_Msg):
     device: str = Field("", max_length=100)
     session_id: uuid.UUID | None = None  # the session it is still running, after a reconnect
     videos: VideoList = []  # video files in its VIDEO_DIR, offered on the Cameras page
+    devices: DeviceList = []  # cameras plugged into its computer, by name, offered on the Cameras page
 
 
 class Videos(_Msg):
@@ -187,6 +198,13 @@ class Videos(_Msg):
 
     type: Literal["videos"]
     videos: VideoList
+
+
+class Devices(_Msg):
+    """The cameras plugged into the worker's computer changed."""
+
+    type: Literal["devices"]
+    devices: DeviceList
 
 
 class Heartbeat(_Msg):
@@ -248,6 +266,6 @@ class LiveState(_Msg):
 
 
 WorkerMsg = Annotated[
-    Hello | Videos | Heartbeat | Started | VideoEnded | WorkerError | PersonMsg | SegmentMsg | LiveState,
+    Hello | Videos | Devices | Heartbeat | Started | VideoEnded | WorkerError | PersonMsg | SegmentMsg | LiveState,
     Field(discriminator="type"),
 ]

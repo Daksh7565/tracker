@@ -42,16 +42,19 @@ class ActiveSession:
     status: str
     started_at: datetime
     last_heartbeat_at: datetime | None
+    worker_id: str | None = None
+    worker_device: str | None = None
 
 
 def session_out(s: TrackingSession) -> SessionOut:
     return SessionOut(id=s.id, camera_id=s.camera_id, camera_name=s.camera.name, status=s.status,
                       started_at=s.started_at, ended_at=s.ended_at, end_reason=s.end_reason,
-                      last_heartbeat_at=s.last_heartbeat_at, error=s.error)  # fmt: skip
+                      last_heartbeat_at=s.last_heartbeat_at, error=s.error, worker_id=s.worker_id,
+                      worker_device=s.worker_device)  # fmt: skip
 
 
 def active(s: TrackingSession) -> ActiveSession:
-    return ActiveSession(s.id, s.camera_id, s.status, s.started_at, s.last_heartbeat_at)
+    return ActiveSession(s.id, s.camera_id, s.status, s.started_at, s.last_heartbeat_at, s.worker_id, s.worker_device)
 
 
 # -- sessions --------------------------------------------------------------------------------------
@@ -67,8 +70,10 @@ def get_camera(db: Session, camera_id: uuid.UUID) -> Camera | None:
     return db.get(Camera, camera_id)
 
 
-def create_session(db: Session, camera_id: uuid.UUID, now: datetime) -> SessionOut:
-    s = TrackingSession(camera_id=camera_id, status="starting", started_at=now)
+def create_session(db: Session, camera_id: uuid.UUID, now: datetime, worker_id: str | None = None,
+                   worker_device: str | None = None) -> SessionOut:  # fmt: skip
+    s = TrackingSession(camera_id=camera_id, status="starting", started_at=now, worker_id=worker_id,
+                        worker_device=worker_device)  # fmt: skip
     db.add(s)
     db.flush()
     db.refresh(s, ["camera"])

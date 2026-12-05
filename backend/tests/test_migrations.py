@@ -8,7 +8,7 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
 
 from app.models import Base
 
@@ -32,6 +32,9 @@ def test_upgrade_matches_models_and_downgrade_empties(tmp_path):
     assert diff == []
     assert set(inspect(engine).get_table_names()) >= {"users", "cameras", "sessions", "persons", "face_embeddings",
                                                       "activity_segments"}  # fmt: skip
+    with engine.connect() as conn:  # an expression index, which compare_metadata skips on SQLite
+        sql = conn.execute(text("SELECT sql FROM sqlite_master WHERE name = 'uq_cameras_active_name'")).scalar()
+    assert sql and "UNIQUE" in sql and "lower(name)" in sql and "WHERE is_active" in sql
     command.downgrade(cfg, "base")
     assert set(inspect(engine).get_table_names()) <= {"alembic_version"}
     engine.dispose()

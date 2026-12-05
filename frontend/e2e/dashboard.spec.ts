@@ -40,7 +40,7 @@ function fmtDuration(seconds: number): string {
 const fmtPct = (p: number | null) => (p === null ? "–" : `${Math.round(p)}%`);
 
 async function shot(page: Page, name: string) {
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: "disabled" }); // no half-done fades
 }
 
 async function apiGet<T>(page: Page, path: string): Promise<T> {
@@ -81,8 +81,12 @@ test("dashboard end to end", async ({ page, baseURL }) => {
     if (r.status() >= 400 && baseURL && r.url().startsWith(baseURL)) problems.push(`${r.status()} ${r.url()}`);
   });
 
-  await test.step("log in", async () => {
+  await test.step("Home, then log in", async () => {
     await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("working day");
+    await expect(page.getByRole("button", { name: "Step 1 Camera" })).toBeVisible(); // the flow
+    await shot(page, "home");
+    await page.getByRole("link", { name: "Log in" }).first().click();
     await expect(page).toHaveURL(/\/login\/$/);
     await page.getByLabel("Email").fill(EMAIL);
     await page.getByLabel("Password").fill("not-the-password-123");
@@ -189,7 +193,8 @@ test("dashboard end to end", async ({ page, baseURL }) => {
   await test.step("coming soon pages, and log out", async () => {
     for (const name of ["Alerts", "AI summaries"]) {
       await page.getByRole("link", { name }).click();
-      await expect(page.getByText("Coming soon")).toBeVisible();
+      await expect(page.getByRole("heading", { name, exact: true })).toBeVisible(); // this page, not the one before
+      await expect(page.getByRole("main").getByText("Coming soon")).toBeVisible(); // not the sidebar's group label
     }
     await shot(page, "summaries");
     await page.getByRole("button", { name: "Log out" }).click();
@@ -201,7 +206,13 @@ test("dashboard end to end", async ({ page, baseURL }) => {
 
 test("phone width: every page fits the screen", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  expect(await overflow(), "home is wider than the screen").toBeLessThanOrEqual(0);
+  await shot(page, "phone-home");
   await page.goto("/login/");
+  expect(await overflow(), "login is wider than the screen").toBeLessThanOrEqual(0);
   await page.getByLabel("Email").fill(EMAIL);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Log in" }).click();
@@ -210,8 +221,7 @@ test("phone width: every page fits the screen", async ({ page }) => {
     await page.getByRole("link", { name: title, exact: true }).click(); // the phone's row of links
     await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
     await expect(page.getByText("Loading…")).toHaveCount(0);
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    expect(overflow, `${path} is wider than the screen`).toBeLessThanOrEqual(0);
+    expect(await overflow(), `${path} is wider than the screen`).toBeLessThanOrEqual(0);
     await shot(page, `phone-${path}`);
   }
 });

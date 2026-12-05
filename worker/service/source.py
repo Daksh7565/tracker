@@ -5,13 +5,21 @@ build up (docs/ARCHITECTURE.md section 4). Timestamps:
 - video files: the video's own time (frame number / fps), so repeated runs give the same numbers.
   The file is played at real speed, so video time and the clock move together. With `loop`,
   time keeps counting up across replays.
-- RTSP cameras (later): seconds since the start, from the clock. Not tested in phase 1.
+- live sources (a camera on this computer, RTSP): seconds since the start, from the clock.
+
+A live source that stops sending pictures is opened again; if no new picture comes for
+`stall_seconds` the source ends with an error. "No new picture" includes the same picture over and
+over: OBS's Virtual Camera sends a still placeholder when OBS isn't feeding it, whereas a real
+camera's noise changes every frame.
 """
 
 from __future__ import annotations
 
+import re
+import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import cv2
@@ -25,6 +33,8 @@ def resolve_uri(source_type: str, uri: str, video_dir: str | Path) -> str:
     p = Path(uri)
     return str(p if p.is_absolute() else Path(video_dir) / p)
 
+
+_OBS_HINT = "; in OBS, click Start Virtual Camera"
 
 VIDEO_TYPES = (".mp4", ".avi", ".mov", ".mkv", ".m4v", ".webm")
 
@@ -45,14 +55,79 @@ def list_videos(video_dir: str | Path, limit: int = 1000) -> list[str]:
     return sorted(found, key=str.lower)[:limit]
 
 
+# -- cameras plugged into this computer ---------------------------------------------------------------
+
+
+def _camera_api() -> int:
+    if sys.platform == "win32":
+        return cv2.CAP_DSHOW  # OBS Virtual Camera and phone-as-webcam apps (Iriun) are DirectShow only
+    return cv2.CAP_AVFOUNDATION if sys.platform == "darwin" else cv2.CAP_V4L2
+
+
+def _cameras() -> list[tuple[str, int]]:
+    """(name, index) of each camera; a repeated name gets a number: "USB Camera", "USB Camera (2)".
+
+    Only reads the names: no camera is switched on. Empty where the listing package is missing.
+    """
+    try:
+        from cv2_enumerate_cameras import enumerate_cameras
+    except ImportError:
+        return []
+    seen: dict[str, int] = {}
+    found = []
+    for c in enumerate_cameras(_camera_api()):
+        base = (c.name or f"Camera {c.index}")[:190]
+        n = seen[base] = seen.get(base, 0) + 1
+        found.append((base if n == 1 else f"{base} ({n})", c.index))
+    return found
+
+
+def list_devices(limit: int = 50) -> list[str]:
+    """The cameras plugged into this computer, by name, for the Cameras page. None on Colab."""
+    return [name for name, _ in _cameras()][:limit]
+
+
+def open_device(name: str, width: int = 1280, height: int = 720) -> cv2.VideoCapture:
+    """Open a camera by its name. The number behind a name can change when cameras are plugged in."""
+    cams = dict(_cameras())
+    if name not in cams:
+        has = ", ".join(repr(n) for n in cams) or "none"
+        raise OSError(f"camera {name!r} is not connected to this computer (it has: {has})")
+    cap = cv2.VideoCapture(cams[name], _camera_api())
+    if not cap.isOpened():
+        cap.release()
+        raise OSError(f"cannot open camera {name!r}: another app may be using it")
+    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))  # most USB webcams give 720p at 30 fps only as MJPG
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)  # faces need the detail; the models shrink it anyway
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+    if not cap.grab():
+        cap.release()
+        raise OSError(f"camera {name!r} opened but sends no pictures: another app may be using it")
+    return cap
+
+
+def hide_password(uri: str) -> str:
+    """rtsp://user:pass@host/... -> rtsp://host/... for logs and messages."""
+    return re.sub(r"//[^/@]*@", "//", uri)
+
+
 class RealtimeSource:
-    def __init__(self, uri: str, process_fps: float, live: bool = False, loop: bool = False) -> None:
+    def __init__(self, uri: str, process_fps: float, live: bool = False, loop: bool = False,
+                 opener: Callable[[], cv2.VideoCapture] | None = None, label: str | None = None,
+                 stall_seconds: float = 10.0) -> None:  # fmt: skip
+        """`opener`: opens the source (a camera by name); without it `uri` is opened as a file or address.
+
+        `label`: how messages name the source, e.g. "camera 'OBS Virtual Camera'".
+        """
         self.uri, self.live, self.loop = uri, live, loop
-        if not live and not Path(uri).exists():
-            raise FileNotFoundError(f"video not found: {uri}")
-        self._cap = cv2.VideoCapture(uri)
-        if not self._cap.isOpened():
-            raise OSError(f"cannot open {uri}")
+        self.label = label or hide_password(uri)
+        self.stall_seconds = stall_seconds
+        if opener is None:
+            if not live and not Path(uri).exists():
+                raise FileNotFoundError(f"video not found: {uri}")
+            opener = self._open_uri
+        self._opener = opener
+        self._cap = opener()
         self.native_fps = self._cap.get(cv2.CAP_PROP_FPS) or 25.0
         frames = int(self._cap.get(cv2.CAP_PROP_FRAME_COUNT))
         self.duration = frames / self.native_fps if frames > 0 and not live else None
@@ -64,6 +139,24 @@ class RealtimeSource:
         self.error: str | None = None
         self.frames_read = 0
         self._thread = threading.Thread(target=self._run, name="reader", daemon=True)
+
+    def _open_uri(self) -> cv2.VideoCapture:
+        cap = cv2.VideoCapture(self.uri)
+        if not cap.isOpened():
+            cap.release()
+            raise OSError(f"cannot open {self.label}")
+        return cap
+
+    def _reopen(self, deadline: float) -> bool:
+        """A live source stopped: try to open it again until `deadline`. True if it is back."""
+        self._cap.release()
+        while not self._stop and time.monotonic() < deadline:
+            try:
+                self._cap = self._opener()
+                return True
+            except OSError:
+                time.sleep(0.5)
+        return False
 
     def start(self) -> None:
         self._t0 = time.monotonic()
@@ -86,9 +179,17 @@ class RealtimeSource:
 
     def _run(self) -> None:
         index, offset, next_t = 0, 0.0, 0.0
+        last_new = time.monotonic()  # live: when the picture last changed
+        last_small: np.ndarray | None = None
         try:
             while not self._stop:
                 if not self._cap.grab():
+                    if self.live:
+                        if self._reopen(last_new + self.stall_seconds):
+                            continue
+                        if not self._stop:
+                            self.error = f"{self.label} stopped sending pictures"
+                        break
                     if self.loop and not self.live and index > 0:
                         offset += index / self.native_fps
                         index = 0
@@ -111,6 +212,15 @@ class RealtimeSource:
                 if next_t < t:  # fell behind (a live camera stalled): start again from now, no burst
                     next_t = t + self.step
                 ok, frame = self._cap.retrieve()
+                if ok and self.live:
+                    small = frame[::16, ::16]  # enough to tell a still picture from a live one
+                    if last_small is not None and small.shape == last_small.shape and np.array_equal(small, last_small):
+                        if time.monotonic() - last_new > self.stall_seconds:
+                            self.error = (f"{self.label} stopped sending pictures (the same picture for "
+                                          f"{self.stall_seconds:.0f} s{_OBS_HINT if 'OBS' in self.label else ''})")  # fmt: skip
+                            break
+                    else:
+                        last_new, last_small = time.monotonic(), small.copy()
                 if ok:
                     with self._cond:
                         self._latest = (t, frame)

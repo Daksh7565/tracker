@@ -1,7 +1,7 @@
 """The WebSocket hub: one worker, any number of browsers, and the running session.
 
 - The worker connects OUT to /ws/worker with the worker token. Its first message must be `hello`.
-  A newer worker connection replaces an older one.
+  A newer worker connection replaces an older one; the older is closed with code 4000 and stops.
 - Browsers connect to /ws/live and send {"type": "auth", "token": <login token>} first. They then get
   `status` messages, the worker's `live_state` messages as sent, and preview JPEGs as binary frames.
   A slow browser only ever misses preview frames, never status.
@@ -85,7 +85,8 @@ class _Browser:
 
 
 def _info(hello) -> dict:
-    return {"worker_id": hello.worker_id, "version": hello.version, "device": hello.device, "videos": hello.videos}
+    return {"worker_id": hello.worker_id, "version": hello.version, "device": hello.device, "videos": hello.videos,
+            "devices": hello.devices}  # fmt: skip
 
 
 def _short(e: ValidationError) -> str:
@@ -156,7 +157,8 @@ class Hub:
         session = (
             SessionOut(id=a.id, camera_id=a.camera_id, camera_name=a.camera_name, status=a.status,
                        started_at=a.started_at, ended_at=None, end_reason=None,
-                       last_heartbeat_at=a.last_heartbeat_at, error=None)
+                       last_heartbeat_at=a.last_heartbeat_at, error=None, worker_id=a.worker_id,
+                       worker_device=a.worker_device)
             if a else None
         )  # fmt: skip
         if self.worker is None:
@@ -191,11 +193,13 @@ class Hub:
                     return await self.db(store.get_session, self.active.id)
                 await self._end_active("switched", now)
 
+            wid, wdev = self.worker_info.get("worker_id"), self.worker_info.get("device") or None
+
             def create(db):
-                return store.create_session(db, camera_id, now), store.gallery(db)
+                return store.create_session(db, camera_id, now, wid, wdev), store.gallery(db)
 
             sess, gallery = await self.db(create)
-            self.active = _Active(sess.id, camera_id, "starting", sess.started_at, None, camera_name=cam.name)
+            self.active = _Active(sess.id, camera_id, "starting", sess.started_at, None, wid, wdev, camera_name=cam.name)
             sent = await self.send_worker({
                 "type": "start",
                 "session_id": str(sess.id),
@@ -270,7 +274,7 @@ class Hub:
         self.worker_connected_at, self.worker_last_heartbeat, self.worker_stats = utcnow(), None, {}
         if old is not None:
             with contextlib.suppress(Exception):
-                await old.close(code=4000, reason="replaced by a newer connection")
+                await old.close(code=4000, reason=f"replaced by worker {hello.worker_id[:60]}")
         log.info("worker %s connected (%s)", hello.worker_id, hello.device)
         await self._on_hello(ws, hello)
 
@@ -322,9 +326,9 @@ class Hub:
         if m.type == "hello":
             self.worker_info = _info(m)
             await self._on_hello(ws, m)
-        elif m.type == "videos":
+        elif m.type in ("videos", "devices"):
             if self.worker is ws:
-                self.worker_info["videos"] = m.videos
+                self.worker_info[m.type] = getattr(m, m.type)
                 self.broadcast_status()
         elif m.type == "live_state":
             if self.active is not None and m.session_id == self.active.id:

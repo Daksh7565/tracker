@@ -86,6 +86,32 @@ def test_people_endpoint_uses_the_timezone(client, auth, app):
     assert client.get("/api/people", params={"tz": "Nowhere/Land"}, headers=auth).status_code == 422
 
 
+def test_overview_daily_adds_up_everyone(client, auth, app):
+    """The Overview's trends: everyone's time per day, the Unidentified bucket included."""
+    from app.models import ActivitySegment, Camera, Person, TrackingSession
+
+    pid = uuid.uuid4()
+    with app.state.sessionmaker.begin() as db:
+        cam = Camera(name="c", source_type="file", source_uri="x")
+        db.add(cam)
+        db.flush()
+        ses = TrackingSession(camera_id=cam.id, status="ended", started_at=t(17), ended_at=t(21), end_reason="stopped")
+        db.add_all([ses, Person(id=pid, label="Person 1", first_seen_at=t(17), last_seen_at=t(20))])
+        db.flush()
+        db.add_all([
+            ActivitySegment(id=uuid.uuid4(), person_id=pid, session_id=ses.id, camera_id=cam.id, state="working",
+                            started_at=t(17), ended_at=t(20)),
+            ActivitySegment(id=uuid.uuid4(), person_id=None, session_id=ses.id, camera_id=cam.id, state="phone",
+                            started_at=t(20), ended_at=t(20, 30)),
+        ])  # fmt: skip
+    daily = client.get("/api/overview/daily", params={"date": "2026-12-05", "days": 3, "tz": "Asia/Kolkata"},
+                       headers=auth).json()  # fmt: skip
+    assert [(d["date"], d["totals"]["working"], d["totals"]["phone"]) for d in daily["days"]] == [
+        ("2026-12-03", 0, 0), ("2026-12-04", 5400, 0), ("2026-12-05", 5400, 1800)]  # fmt: skip
+    assert daily["timezone"] == "Asia/Kolkata"
+    assert client.get("/api/overview/daily", params={"days": 91}, headers=auth).status_code == 422
+
+
 def test_load_segments_finds_overlaps(app):
     from app.models import ActivitySegment, Camera, TrackingSession
 

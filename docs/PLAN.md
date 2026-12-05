@@ -81,6 +81,33 @@ Computer vision/
   - A Playwright test logged in, added two cameras from the worker's video list, then started, switched and stopped them. It saw the preview and the timers ticking, and checked that People, a person's page and Overview show the same numbers as the API. It passed with no page errors.
   - It found 7 problems, all fixed. The main one was a Next.js bug on Windows that could leave a page blank after clicking a link.
 
+### Step 7b: Live cameras, and which worker ran each session
+
+Added 2026-12-05, before step 8.
+- Track a camera plugged into the worker's computer: a webcam, a phone camera app, or OBS Virtual Camera. The worker reports its cameras, and the Cameras page offers them in a menu. A camera that sends no pictures, or the same picture, for 10 s ends the session with an error.
+- Each session saves which worker ran it, and the Live page shows it.
+- A worker replaced by a newer one stops instead of reconnecting.
+- This is for testing. Office cameras still wait for permission.
+- **Done when:** a live camera can be added, started, previewed and timed from the dashboard, and the session ends with a clear message when the camera stops.
+- **Status: done 2026-12-05, checked by an automated browser test with OBS Virtual Camera; your own try with a real webcam is still to come.** Results are in [results/step7b-live-cameras.md](results/step7b-live-cameras.md).
+  - The test added "E2E Live" from the camera menu, and started it. It saw the LIVE preview, a person and a ticking timer. It then closed OBS, and saw the session end with "stopped sending pictures … Ran on laptop".
+  - Started live, a second worker made the first one stop, with a message, and the first did not reconnect.
+  - It found 3 problems, all fixed. One was a migration that failed on Neon because of a doubled constraint name from step 5.
+
+### Step 7c: Dashboard redesign and Home page
+
+Added 2026-12-05, before step 8.
+- **A new look for every page**, behaving as before: a light theme with a navy sidebar and one violet brand colour. The state colours are unchanged.
+- **A public Home page** at `/` explains the flow: camera, AI worker, activity rules, backend, dashboard.
+- **Overview tiles** with 7-day trend lines.
+- **Smaller additions:**
+  - placeholder shapes while pages load;
+  - short notices for actions and for sessions that end by themselves.
+- **Camera names must be unique.**
+- **The preview** is sent at 10 frames a second instead of 5.
+- **Done when:** you approve the screenshots, and the step 7 and 7b browser tests pass on the new pages.
+- **Status: done 2026-12-05, checked by the browser tests; you approved stage 1 (Home, login, sidebar), and the rest is for your review.** Results are in [results/step7c-redesign.md](results/step7c-redesign.md).
+
 ### Step 8: Test on your office clips
 
 - **You:** gather the clips, and hand-label about 10 minutes of them in a simple CSV (person, state, from, to). I'll give you a template.

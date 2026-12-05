@@ -8,8 +8,10 @@ The pipeline thread hands messages over with the thread-safe methods below.
 - Lost connection: retry after 1, 2, 4 ... up to 30 s. Stored messages wait in the outbox and are
   re-sent in order; live state and preview frames made while offline are dropped.
 - `start` stops any running session first (a switch); `stop` ends the session the backend names.
-- The video files in VIDEO_DIR go with `hello`, and again (`videos`) whenever the folder changes,
-  checked every 30 s, so the Cameras page can offer them.
+- The video files in VIDEO_DIR and the cameras plugged into this computer go with `hello`, and again
+  (`videos`, `devices`) whenever they change, checked every 30 s, so the Cameras page can offer them.
+- Replaced by a newer worker (close code 4000): this one stops instead of reconnecting, or the two
+  would keep knocking each other off.
 """
 
 from __future__ import annotations
@@ -25,12 +27,13 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketExce
 from .outbox import Outbox
 from .runner import Models, SessionRunner
 from .settings import Settings
-from .source import list_videos
+from .source import list_devices, list_videos
 
 log = logging.getLogger("client")
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 RETRY_SECONDS = 5.0  # a message the backend could not save yet ("retry") goes again after this
-VIDEO_SCAN_SECONDS = 30.0
+SOURCE_SCAN_SECONDS = 30.0
+REPLACED = 4000  # the backend's close code: a newer worker connection took over
 
 
 class WorkerClient:
@@ -46,6 +49,8 @@ class WorkerClient:
         self.session_id: str | None = None  # what we tell the backend we are running
         self.connected = False
         self.videos: list[str] = []
+        self.devices: list[str] = []
+        self.replaced_by: str | None = None  # set when a newer worker took over: this one has stopped
         self._loop: asyncio.AbstractEventLoop | None = None
         self._wake: asyncio.Event | None = None
         self._control = asyncio.Lock()
@@ -97,7 +102,8 @@ class WorkerClient:
 
     def _hello(self) -> dict:
         return {"type": "hello", "worker_id": self.settings.worker_id, "version": VERSION,
-                "device": self.models.device, "session_id": self.session_id, "videos": self.videos}  # fmt: skip
+                "device": self.models.device, "session_id": self.session_id, "videos": self.videos,
+                "devices": self.devices}  # fmt: skip
 
     async def _scan_videos(self) -> bool:
         """Look at VIDEO_DIR again (in a thread: on Colab it is Google Drive). True if the list changed."""
@@ -107,6 +113,16 @@ class WorkerClient:
             log.warning("could not list %s: %s", self.settings.video_dir, e)
             return False
         changed, self.videos = videos != self.videos, videos
+        return changed
+
+    async def _scan_devices(self) -> bool:
+        """List the cameras plugged into this computer again. True if the list changed."""
+        try:
+            devices = await asyncio.to_thread(list_devices)
+        except Exception as e:  # noqa: BLE001 (a camera driver error must not take the worker down)
+            log.warning("could not list cameras: %s", e)
+            return False
+        changed, self.devices = devices != self.devices, devices
         return changed
 
     # -- commands ------------------------------------------------------------------------------------------
@@ -149,8 +165,10 @@ class WorkerClient:
                 async with connect(self.settings.ws_url, open_timeout=60, ping_interval=20, ping_timeout=30,
                                    max_size=None, additional_headers=auth) as ws:  # fmt: skip
                     await self._scan_videos()
+                    await self._scan_devices()
                     await ws.send(json.dumps(self._hello()))
-                    log.info("connected to %s", self.settings.backend_url)
+                    log.info("connected to %s (%d videos; cameras: %s)", self.settings.backend_url, len(self.videos),
+                             ", ".join(self.devices) or "none")  # fmt: skip
                     delay = 1.0
                     await self._serve(ws)
             except InvalidStatus as e:
@@ -170,7 +188,7 @@ class WorkerClient:
         self.outbox.reset()
         self._wake.set()
         tasks = [asyncio.create_task(self._sender(ws)), asyncio.create_task(self._heartbeats()),
-                 asyncio.create_task(self._watch_videos())]  # fmt: skip
+                 asyncio.create_task(self._watch_sources())]  # fmt: skip
         try:
             async for raw in ws:
                 if isinstance(raw, bytes):
@@ -190,7 +208,14 @@ class WorkerClient:
                 elif kind == "stop":
                     asyncio.create_task(self._on_stop(m))
         except ConnectionClosed as e:
-            log.warning("connection closed (%s)", e.rcvd.code if e.rcvd else "no close frame")
+            if e.rcvd and e.rcvd.code == REPLACED:
+                self.replaced_by = e.rcvd.reason or "replaced by another worker"
+                self._stopping = True
+                log.error("%s: another worker is connected to the backend now, so this one has stopped. "
+                          "Stop the other worker first, then start this one again.", self.replaced_by)  # fmt: skip
+                await self._stop_runner()
+            else:
+                log.warning("connection closed (%s)", e.rcvd.code if e.rcvd else "no close frame")
         finally:
             self.connected = False
             self.live_msgs.clear()
@@ -224,12 +249,15 @@ class WorkerClient:
                         "queue": len(self.outbox)})  # fmt: skip
             await asyncio.sleep(self.heartbeat_every)
 
-    async def _watch_videos(self) -> None:
+    async def _watch_sources(self) -> None:
         while True:
-            await asyncio.sleep(VIDEO_SCAN_SECONDS)
+            await asyncio.sleep(SOURCE_SCAN_SECONDS)
             if await self._scan_videos():
                 log.info("video folder changed: %d video(s)", len(self.videos))
                 self._live({"type": "videos", "videos": self.videos})
+            if await self._scan_devices():
+                log.info("cameras changed: %s", ", ".join(self.devices) or "none")
+                self._live({"type": "devices", "devices": self.devices})
 
     async def shutdown(self) -> None:
         self._stopping = True
