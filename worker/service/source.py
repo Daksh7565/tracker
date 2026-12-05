@@ -26,6 +26,25 @@ def resolve_uri(source_type: str, uri: str, video_dir: str | Path) -> str:
     return str(p if p.is_absolute() else Path(video_dir) / p)
 
 
+VIDEO_TYPES = (".mp4", ".avi", ".mov", ".mkv", ".m4v", ".webm")
+
+
+def list_videos(video_dir: str | Path, limit: int = 1000) -> list[str]:
+    """Video files under `video_dir` (subfolders included), as paths relative to it with / separators.
+
+    The Cameras page offers these, so a camera's path always matches a file the worker can play.
+    """
+    root = Path(video_dir)
+    if not root.is_dir():
+        return []
+    found = []
+    for p in root.rglob("*"):
+        rel = p.relative_to(root)
+        if p.suffix.lower() in VIDEO_TYPES and not any(part.startswith(".") for part in rel.parts) and p.is_file():
+            found.append(rel.as_posix())
+    return sorted(found, key=str.lower)[:limit]
+
+
 class RealtimeSource:
     def __init__(self, uri: str, process_fps: float, live: bool = False, loop: bool = False) -> None:
         self.uri, self.live, self.loop = uri, live, loop
@@ -86,7 +105,11 @@ class RealtimeSource:
                 index += 1
                 if t + 1e-6 < next_t:  # only decode the frames the pipeline can use
                     continue
-                next_t = t + self.step
+                # A steady schedule, as in vision/video.py: 10 a second from a 25 fps file means frames
+                # 0.12 and 0.08 s apart. (Counting from the frame picked would give every 3rd: 8.3 a second.)
+                next_t += self.step
+                if next_t < t:  # fell behind (a live camera stalled): start again from now, no burst
+                    next_t = t + self.step
                 ok, frame = self._cap.retrieve()
                 if ok:
                     with self._cond:

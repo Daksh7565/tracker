@@ -98,7 +98,7 @@ def test_start_needs_a_worker(client, auth, camera):
 def test_status_shows_worker_and_session(client, auth, camera):
     assert client.get("/api/status", headers=auth).json() == {"worker": {"connected": False, "worker_id": None,
         "version": None, "device": None, "connected_at": None, "last_heartbeat_at": None, "fps": None,
-        "queue": None}, "session": None}  # fmt: skip
+        "queue": None, "videos": []}, "session": None}  # fmt: skip
     ws = connect(client)
     sid = running(client, auth, ws, camera["id"], ago(10))
     ws.send_json({"type": "heartbeat", "session_id": sid, "fps": 9.5, "queue": 0})
@@ -107,6 +107,21 @@ def test_status_shows_worker_and_session(client, auth, camera):
     assert st["worker"]["connected"] and st["worker"]["worker_id"] == "test-worker" and st["worker"]["fps"] == 9.5
     assert st["session"]["status"] == "running" and st["session"]["camera_name"] == "Desk cam"
     close(ws)
+
+
+def test_worker_reports_its_videos(client, auth):
+    ws = client.websocket_connect("/ws/worker", headers=worker_headers())
+    ws.__enter__()
+    _open.append(ws)
+    ws.send_json(hello() | {"videos": ["a.mp4", "desk/b.mp4"]})
+    send_nack(ws, {"type": "nope", "msg_id": None})  # a round trip, so the hello has been handled
+    assert client.get("/api/status", headers=auth).json()["worker"]["videos"] == ["a.mp4", "desk/b.mp4"]
+    ws.send_json({"type": "videos", "videos": ["c.mp4"]})
+    send_nack(ws, {"type": "nope", "msg_id": None})
+    assert client.get("/api/status", headers=auth).json()["worker"]["videos"] == ["c.mp4"]
+    assert "videos" in send_nack(ws, {"type": "videos", "videos": ["x" * 501], "msg_id": None})
+    close(ws)
+    assert client.get("/api/status", headers=auth).json()["worker"]["videos"] == []
 
 
 # -- a whole session -------------------------------------------------------------------------------------

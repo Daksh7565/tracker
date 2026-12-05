@@ -8,6 +8,8 @@ The pipeline thread hands messages over with the thread-safe methods below.
 - Lost connection: retry after 1, 2, 4 ... up to 30 s. Stored messages wait in the outbox and are
   re-sent in order; live state and preview frames made while offline are dropped.
 - `start` stops any running session first (a switch); `stop` ends the session the backend names.
+- The video files in VIDEO_DIR go with `hello`, and again (`videos`) whenever the folder changes,
+  checked every 30 s, so the Cameras page can offer them.
 """
 
 from __future__ import annotations
@@ -23,10 +25,12 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketExce
 from .outbox import Outbox
 from .runner import Models, SessionRunner
 from .settings import Settings
+from .source import list_videos
 
 log = logging.getLogger("client")
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 RETRY_SECONDS = 5.0  # a message the backend could not save yet ("retry") goes again after this
+VIDEO_SCAN_SECONDS = 30.0
 
 
 class WorkerClient:
@@ -41,6 +45,7 @@ class WorkerClient:
         self.runner: SessionRunner | None = None
         self.session_id: str | None = None  # what we tell the backend we are running
         self.connected = False
+        self.videos: list[str] = []
         self._loop: asyncio.AbstractEventLoop | None = None
         self._wake: asyncio.Event | None = None
         self._control = asyncio.Lock()
@@ -92,7 +97,17 @@ class WorkerClient:
 
     def _hello(self) -> dict:
         return {"type": "hello", "worker_id": self.settings.worker_id, "version": VERSION,
-                "device": self.models.device, "session_id": self.session_id}  # fmt: skip
+                "device": self.models.device, "session_id": self.session_id, "videos": self.videos}  # fmt: skip
+
+    async def _scan_videos(self) -> bool:
+        """Look at VIDEO_DIR again (in a thread: on Colab it is Google Drive). True if the list changed."""
+        try:
+            videos = await asyncio.to_thread(list_videos, self.settings.video_dir)
+        except OSError as e:
+            log.warning("could not list %s: %s", self.settings.video_dir, e)
+            return False
+        changed, self.videos = videos != self.videos, videos
+        return changed
 
     # -- commands ------------------------------------------------------------------------------------------
 
@@ -133,6 +148,7 @@ class WorkerClient:
             try:
                 async with connect(self.settings.ws_url, open_timeout=60, ping_interval=20, ping_timeout=30,
                                    max_size=None, additional_headers=auth) as ws:  # fmt: skip
+                    await self._scan_videos()
                     await ws.send(json.dumps(self._hello()))
                     log.info("connected to %s", self.settings.backend_url)
                     delay = 1.0
@@ -153,7 +169,8 @@ class WorkerClient:
         self.connected = True
         self.outbox.reset()
         self._wake.set()
-        tasks = [asyncio.create_task(self._sender(ws)), asyncio.create_task(self._heartbeats())]
+        tasks = [asyncio.create_task(self._sender(ws)), asyncio.create_task(self._heartbeats()),
+                 asyncio.create_task(self._watch_videos())]  # fmt: skip
         try:
             async for raw in ws:
                 if isinstance(raw, bytes):
@@ -206,6 +223,13 @@ class WorkerClient:
             self._live({"type": "heartbeat", "session_id": self.session_id, "fps": r.fps if r else None,
                         "queue": len(self.outbox)})  # fmt: skip
             await asyncio.sleep(self.heartbeat_every)
+
+    async def _watch_videos(self) -> None:
+        while True:
+            await asyncio.sleep(VIDEO_SCAN_SECONDS)
+            if await self._scan_videos():
+                log.info("video folder changed: %d video(s)", len(self.videos))
+                self._live({"type": "videos", "videos": self.videos})
 
     async def shutdown(self) -> None:
         self._stopping = True

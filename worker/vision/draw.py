@@ -85,13 +85,15 @@ def draw_objects(img: np.ndarray, dets: Detections) -> np.ndarray:
     return img
 
 
-# Activity states (BGR). Same colours on the dashboard later.
+# Activity states (BGR), the same colours as the dashboard (frontend/src/lib/states.ts):
+# working #00b894, phone #f47230, idle #257de0, away #c2c2c2. Chosen so every pair stays apart for
+# colour-blind viewers; the state's name is always written next to the colour.
 STATE_COLOURS = {
-    "working": (90, 190, 60),
-    "phone": (60, 60, 230),
-    "idle": (40, 170, 250),
-    "away": (150, 150, 150),
-    None: (230, 230, 230),  # not settled yet
+    "working": (148, 184, 0),
+    "phone": (48, 114, 244),
+    "idle": (224, 125, 37),
+    "away": (194, 194, 194),
+    None: (235, 235, 235),  # not settled yet
 }
 
 
@@ -143,10 +145,10 @@ def draw_preview(frame: np.ndarray, views, width: int = 640) -> np.ndarray:
             text += " (lost)"
         elif v.status == "pending":
             text += " ?"
-        (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.42, 1)
-        ty = max(y1, th + 4)
-        cv2.rectangle(img, (x1, ty - th - 4), (x1 + tw + 4, ty), colour, -1)
-        cv2.putText(img, text, (x1 + 2, ty - 3), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 0, 0), 1, cv2.LINE_AA)
+        (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
+        ty = max(y1, th + 8)
+        cv2.rectangle(img, (x1, ty - th - 8), (x1 + tw + 8, ty), colour, -1)
+        cv2.putText(img, text, (x1 + 4, ty - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 1, cv2.LINE_AA)
     return img
 
 

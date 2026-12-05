@@ -231,7 +231,8 @@ Writes are **idempotent**: the worker gives each segment its own ID, so a segmen
 
 | Direction | Message | Contents |
 |---|---|---|
-| worker → backend | `hello` | Must be the first message. Worker id, version, device (GPU or CPU), and the session it is still running after a reconnect (if any) |
+| worker → backend | `hello` | Must be the first message. Worker id, version, device (GPU or CPU), the session it is still running after a reconnect (if any), and the video files in its `VIDEO_DIR` |
+| worker → backend | `videos` | The video file list again, whenever the folder changes (checked every 30 s). The backend passes it to browsers in `status`, for the Cameras page's video menu |
 | worker → backend | `heartbeat` | every 5 s: session id, fps, queue size |
 | worker → backend | `started` / `video_ended` / `error` | session id; `started` gives the worker's clock at video time 0 |
 | worker → backend | `person_created` / `person_updated` | person id, label, thumbnail, all of their current fingerprints (base64 of 128 float32) |
@@ -263,9 +264,18 @@ Person and segment messages are saved by **one saver queue** in the backend: in 
 | People | A card per person: face thumbnail, label, current state, today's working / phone / idle / away time, active % |
 | Person detail | The day as coloured timeline bars per state; daily totals for the last 7 or 30 days |
 | Overview | Today's totals for everyone, active vs inactive, people ranked by active % |
-| Cameras | Add or edit a camera: its name and video source |
+| Cameras | Add or edit a camera: its name and video source. A video file is picked from the list the worker reports, or typed |
 | Alerts | "Coming soon" |
 | AI summaries | "Coming soon" |
+
+**How it is built** (`frontend/`, decided at step 7):
+
+- **A static site.** `npm run build` writes plain files to `frontend/out/`, with no server of its own. The backend address is baked in at build time from `NEXT_PUBLIC_API_URL` (default `http://127.0.0.1:8765`). Because the pages are made before any person exists, a person's page is `/person/?id=…&date=…`, not `/person/<id>`.
+- **Login.** The login token is kept in the browser's local storage for its 12 hours, so it survives new tabs and restarts. Any 401 from the API, or the live link closing with code 4401, logs out.
+- **Live data.** One `/ws/live` link per tab gives the status, `live_state` and preview frames. It reconnects after 1–10 s. The other pages read the API and refresh every 10 s while they show today.
+- **Time.** Days, times and "today" are in the browser's timezone, which is sent to the API with each request.
+- **Light theme only; laptop first.** On a phone the sidebar becomes a row of links under the top bar and wide tables scroll sideways: usable, not polished.
+- **State colours**, the same in the dashboard and in the worker's preview boxes: working `#00b894`, on phone `#f47230`, idle `#257de0`, away `#c2c2c2`. They were checked with a colour-blindness validator, and the state's name is always written next to the colour. Each chart has a table view with the same numbers.
 
 ## 10. Risks, limits and phase 2
 
@@ -290,3 +300,4 @@ Person and segment messages are saved by **one saver queue** in the backend: in 
 1. Reading or writing on paper at the desk counts as **working** (head down, hands on desk, no phone).
 2. Desk zones that an admin draws for each camera come **after phase 1**. They make "at a workspace" reliable when desk objects are hidden.
 3. **Away is capped at 30 minutes** per absence ("left for the day"), so visitors and passers-by don't pile up away time (section 7).
+4. **Until the backend is deployed (step 9), Colab reaches it on the laptop through a free Cloudflare quick tunnel** (decided 2026-12-05). The worker still connects out; the tunnel only gives the laptop's backend a temporary public `https://` address. The laptop must stay on, and the address changes each time the tunnel restarts.

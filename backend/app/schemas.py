@@ -86,6 +86,7 @@ class WorkerOut(BaseModel):
     last_heartbeat_at: datetime | None = None
     fps: float | None = None
     queue: int | None = None
+    videos: list[str] = []  # video files the worker can play (paths relative to its VIDEO_DIR)
 
 
 class StatusOut(BaseModel):
@@ -169,12 +170,23 @@ class _Msg(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
 
+VideoList = Annotated[list[Annotated[str, Field(max_length=500)]], Field(max_length=1000)]
+
+
 class Hello(_Msg):
     type: Literal["hello"]
     worker_id: str = Field(max_length=100)
     version: str = Field("", max_length=50)
     device: str = Field("", max_length=100)
     session_id: uuid.UUID | None = None  # the session it is still running, after a reconnect
+    videos: VideoList = []  # video files in its VIDEO_DIR, offered on the Cameras page
+
+
+class Videos(_Msg):
+    """The worker's video folder changed (files added or removed)."""
+
+    type: Literal["videos"]
+    videos: VideoList
 
 
 class Heartbeat(_Msg):
@@ -236,6 +248,6 @@ class LiveState(_Msg):
 
 
 WorkerMsg = Annotated[
-    Hello | Heartbeat | Started | VideoEnded | WorkerError | PersonMsg | SegmentMsg | LiveState,
+    Hello | Videos | Heartbeat | Started | VideoEnded | WorkerError | PersonMsg | SegmentMsg | LiveState,
     Field(discriminator="type"),
 ]

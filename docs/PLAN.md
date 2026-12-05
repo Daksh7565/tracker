@@ -68,12 +68,18 @@ Computer vision/
 - Wrap steps 1–4 in a service that connects out to the backend. It handles start, stop and switch, heartbeats, buffering and reconnecting.
 - Write a Colab notebook that installs and runs the worker, reading videos from Google Drive.
 - **Done when:** start and stop through the API work end to end, with the worker on Colab.
-- **Status: built 2026-12-04; the Colab run is still to do.** Results are in [results/step6-worker.md](results/step6-worker.md). On the laptop, start, stop, switch, a missing video, a loop and a backend restart all worked end to end with the real models, and faces were recognised from the backend's gallery. The notebook `notebooks/colab_worker.ipynb` is written but not run: Colab needs the backend at a public address first.
+- **Status: done 2026-12-05.** Results are in [results/step6-worker.md](results/step6-worker.md).
+  - On Colab (T4, `m` models, videos from Drive, reaching the laptop backend through a Cloudflare quick tunnel), Start and Stop through the API worked. Both people were recognised from an earlier session.
+  - On the laptop, switch, a missing video, a loop and a backend restart also worked.
+  - A reader bug that processed 8.3 frames a second instead of 10 was found and fixed. The fix is not yet run on Colab.
 
 ### Step 7: Dashboard
 
 - Build the pages: Login, Live, People, Person detail, Overview, Cameras, and the "Coming soon" pages.
 - **Done when,** all on the laptop: clicking Start shows the live preview and timers, switching cameras works, and people and totals appear correctly.
+- **Status: done 2026-12-05, checked by an automated browser test; your own click-through is still to come.** Results are in [results/step7-dashboard.md](results/step7-dashboard.md).
+  - A Playwright test logged in, added two cameras from the worker's video list, then started, switched and stopped them. It saw the preview and the timers ticking, and checked that People, a person's page and Overview show the same numbers as the API. It passed with no page errors.
+  - It found 7 problems, all fixed. The main one was a Next.js bug on Windows that could leave a page blank after clicking a link.
 
 ### Step 8: Test on your office clips
 

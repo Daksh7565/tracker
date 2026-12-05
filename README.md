@@ -77,7 +77,7 @@ cd backend
 .venv\Scripts\python -m alembic upgrade head                        # create or update the tables
 .venv\Scripts\python -m app.cli create-admin --email you@example.com  # asks for a password (12+ characters)
 .venv\Scripts\python -m uvicorn app.main:create_app --factory --port 8765 --reload
-.venv\Scripts\python -m pytest                                      # 33 tests, on a throwaway SQLite file
+.venv\Scripts\python -m pytest                                      # 34 tests, on a throwaway SQLite file
 ```
 
 The API docs are at http://127.0.0.1:8765/docs while it runs. Port 8765 is used because 8000 and 8001 are taken on this laptop.
@@ -97,7 +97,7 @@ cd backend; .venv\Scripts\python -m app.cli purge-camera --name "Fake camera (te
 cd worker; .venv\Scripts\python -m service                # Ctrl+C to stop
 ```
 
-Until the dashboard exists (step 7), control it with `scripts\control.py`. It asks for the admin email and password once and keeps the login for 12 hours in `outputs\`. A camera's video path is looked up in the worker's `VIDEO_DIR` (default `samples\`) unless it is absolute.
+Control it from the dashboard (below), or from the command line with `scripts\control.py`. It asks for the admin email and password once and keeps the login for 12 hours in `outputs\`. A camera's video path is looked up in the worker's `VIDEO_DIR` (default `samples\`) unless it is absolute.
 
 ```powershell
 backend\.venv\Scripts\python scripts\control.py add "Desk A" pexels-8449543-hd_1920_1080_25fps.mp4
@@ -110,5 +110,41 @@ backend\.venv\Scripts\python scripts\control.py stop
 Add `--url https://<your backend>` to control a backend that isn't on this laptop.
 
 **On Colab:** open `notebooks/colab_worker.ipynb` in Colab. It clones this repo, so push first. Put the videos in a Drive folder, add `WORKER_TOKEN` in Colab Secrets, fill in the backend's public address, and run all. The notebook explains each step.
+
+Until the backend is deployed, Colab can't reach `127.0.0.1` on this laptop. Give the local backend a temporary public address with a free [Cloudflare quick tunnel](https://github.com/cloudflare/cloudflared/releases) (`cloudflared-windows-amd64.exe`), and use the `https://….trycloudflare.com` address it prints. The address changes each time the tunnel restarts.
+
+```powershell
+cloudflared-windows-amd64.exe tunnel --url http://127.0.0.1:8765
+```
+
+## Dashboard (plan step 7)
+
+With the backend running (and the worker, to start cameras), from the repo folder:
+
+```powershell
+cd frontend
+npm install        # first time only
+npm run dev        # then open http://localhost:3000 and log in with the admin email and password
+```
+
+The dashboard talks to `http://127.0.0.1:8765` unless `NEXT_PUBLIC_API_URL` says otherwise. The backend's `FRONTEND_ORIGIN` must include the dashboard's address (`http://localhost:3000` here).
+
+`npm run build` writes the dashboard as a static site to `frontend\out\`, for Render later. The backend address is fixed at build time, so set it first: `$env:NEXT_PUBLIC_API_URL = "https://<your backend>"; npm run build`.
+
+**End-to-end test** (Playwright, a real browser). It needs the backend, a worker and the dashboard already running, and an admin login.
+- It adds two cameras, "E2E Desk B" and "E2E Desk C", on clips 3253209 and 9883925.
+- It plays both, and checks each page against the API.
+- It was run against the static build; `npm run dev` should also work, but that is untested.
+
+```powershell
+cd frontend
+npx playwright install chromium                       # first time only, about 150 MB
+npm run build; ..\backend\.venv\Scripts\python -m http.server 3000 -d out     # leave running; test in a second window
+$env:E2E_EMAIL = "you@example.com"; $env:E2E_PASSWORD = Read-Host -MaskInput "Password"
+npx playwright test                                   # about 70 s; add $env:E2E_SHOTS = "..\outputs\step7" for screenshots
+cd ..\backend; .venv\Scripts\python -m app.cli purge-camera --name "E2E Desk B" --yes; .venv\Scripts\python -m app.cli purge-camera --name "E2E Desk C" --yes
+```
+
+The purge removes the test cameras, their time, and anyone seen only on them.
 
 Results of each step are in `docs/results/`.

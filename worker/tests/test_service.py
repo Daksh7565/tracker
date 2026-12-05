@@ -13,7 +13,7 @@ import pytest
 
 from service.mapper import SegmentMapper, decode_vector, encode_vector, gallery_from_backend, person_message
 from service.outbox import Outbox
-from service.source import RealtimeSource, resolve_uri
+from service.source import RealtimeSource, list_videos, resolve_uri
 from vision.faces import Gallery
 
 T0 = datetime(2026, 12, 4, 9, 0, tzinfo=UTC)
@@ -168,6 +168,23 @@ def test_reader_plays_at_real_speed_and_ends(clip):
     assert all(b - a >= 0.19 for a, b in pairwise(times))  # about 5 a second
 
 
+def test_reader_keeps_the_processing_rate_on_a_25fps_video(tmp_path):
+    path = tmp_path / "c25.avi"
+    w = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 25, (64, 48))
+    for i in range(50):  # 2 s
+        w.write(np.full((48, 64, 3), i * 5, np.uint8))
+    w.release()
+    src = RealtimeSource(str(path), process_fps=10)
+    src.start()
+    times = []
+    while (item := src.read(timeout=2)) is not None or not src.ended:
+        if item:
+            times.append(round(item[0], 2))
+    src.stop()
+    # 10 a second, like the offline reader; picking every 3rd frame would give 0, 0.12, 0.24 ... (17 frames)
+    assert times[:6] == [0.0, 0.12, 0.2, 0.32, 0.4, 0.52] and len(times) == 20
+
+
 def test_reader_loops_with_time_counting_up(clip):
     src = RealtimeSource(str(clip), process_fps=5, loop=True)
     src.start()
@@ -180,6 +197,15 @@ def test_reader_loops_with_time_counting_up(clip):
             last = item[0]
     src.stop()
     assert last > 1.5 and not src.error  # went past the end of the clip
+
+
+def test_list_videos_finds_video_files_in_subfolders(tmp_path):
+    for name in ("b.MP4", "desk/a.avi", "notes.txt", ".hidden/x.mp4", "desk/.y.mp4"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(b"")
+    assert list_videos(tmp_path) == ["b.MP4", "desk/a.avi"]
+    assert list_videos(tmp_path / "missing") == []
+    assert resolve_uri("file", "desk/a.avi", tmp_path) == str(tmp_path / "desk" / "a.avi")
 
 
 def test_missing_video_and_relative_paths(tmp_path):

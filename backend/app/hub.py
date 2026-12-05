@@ -84,6 +84,10 @@ class _Browser:
                     await self.ws.send_bytes(frame)
 
 
+def _info(hello) -> dict:
+    return {"worker_id": hello.worker_id, "version": hello.version, "device": hello.device, "videos": hello.videos}
+
+
 def _short(e: ValidationError) -> str:
     return "; ".join(f"{'.'.join(map(str, err['loc']))}: {err['msg']}" for err in e.errors()[:5])[:500]
 
@@ -262,7 +266,7 @@ class Hub:
             return
 
         old, self.worker = self.worker, ws
-        self.worker_info = {"worker_id": hello.worker_id, "version": hello.version, "device": hello.device}
+        self.worker_info = _info(hello)
         self.worker_connected_at, self.worker_last_heartbeat, self.worker_stats = utcnow(), None, {}
         if old is not None:
             with contextlib.suppress(Exception):
@@ -316,8 +320,12 @@ class Hub:
             return
 
         if m.type == "hello":
-            self.worker_info = {"worker_id": m.worker_id, "version": m.version, "device": m.device}
+            self.worker_info = _info(m)
             await self._on_hello(ws, m)
+        elif m.type == "videos":
+            if self.worker is ws:
+                self.worker_info["videos"] = m.videos
+                self.broadcast_status()
         elif m.type == "live_state":
             if self.active is not None and m.session_id == self.active.id:
                 self.broadcast_text(text)
