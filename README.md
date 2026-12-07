@@ -2,8 +2,10 @@
 
 Watches an office camera, works out whether each person is working, on their phone, idle or away, and logs how long. A web dashboard shows each person's active and inactive time. Phase 1 runs on office video files.
 
+- **New here? Start with [docs/SETUP.md](docs/SETUP.md)**: step-by-step setup for developers
 - [Architecture, tech stack and workflow](docs/ARCHITECTURE.md)
 - [Phase 1 build plan](docs/PLAN.md)
+- [Open tasks](Open.md)
 
 ## Layout
 
@@ -18,6 +20,8 @@ Watches an office camera, works out whether each person is working, on their pho
 | `samples/` | Test videos (not committed; see `samples/SOURCES.md`) |
 
 ## Setup (Windows, PowerShell, from this folder)
+
+The full walk-through, with settings, models, sample videos and troubleshooting, is in [docs/SETUP.md](docs/SETUP.md). The short version:
 
 Needs Python 3.13 (Colab runs 3.12; the code stays compatible with both) and Node.js.
 
@@ -77,7 +81,7 @@ cd backend
 .venv\Scripts\python -m alembic upgrade head                        # create or update the tables
 .venv\Scripts\python -m app.cli create-admin --email you@example.com  # asks for a password (12+ characters)
 .venv\Scripts\python -m uvicorn app.main:create_app --factory --port 8765 --reload
-.venv\Scripts\python -m pytest                                      # 41 tests, on a throwaway SQLite file
+.venv\Scripts\python -m pytest                                      # on a throwaway SQLite file
 ```
 
 The API docs are at http://127.0.0.1:8765/docs while it runs. Port 8765 is used because 8000 and 8001 are taken on this laptop.
