@@ -300,6 +300,7 @@ Person and segment messages are saved by **one saver queue** in the backend: in 
 | Two people cross paths | Track IDs can swap | Phase 2: a periodic face check on people in view |
 | Colab disconnects or gives no GPU | Tracking stops | Laptop CPU fallback; Modal or Vast.ai for live |
 | Render's free plan sleeps | Up to about a minute of cold start; the worker reconnects | Paid Starter plan when live |
+| Render's free plan sends 5 GB a month | Each logged-in dashboard tab gets the preview, about 0.75 GB an hour (estimate). With no card on file, Render pauses the services for the rest of the month when it runs out | Close tabs not in use; send pictures only to a Live page that is on screen (proposed); a card, or a paid plan, when live |
 | Face fingerprints are biometric data | Legal exposure | Consent before live cameras; no video stored; small thumbnails only |
 
 **The phase 2 model** is chosen from phase 1's measured results. The leading candidate combines two things:
@@ -313,3 +314,9 @@ Person and segment messages are saved by **one saver queue** in the backend: in 
 2. Desk zones that an admin draws for each camera come **after phase 1**. They make "at a workspace" reliable when desk objects are hidden.
 3. **Away is capped at 30 minutes** per absence ("left for the day"), so visitors and passers-by don't pile up away time (section 7).
 4. **Until the backend is deployed (step 9), Colab reaches it on the laptop through a free Cloudflare quick tunnel** (decided 2026-12-05). The worker still connects out; the tunnel only gives the laptop's backend a temporary public `https://` address. The laptop must stay on, and the address changes each time the tunnel restarts.
+5. **Deploy before step 8, on Render's free plan, with no card** (decided 2026-12-07). The Neon `production` branch is used, starting empty. Render's free plan has no pre-deploy step and no shell, so:
+   - the backend updates the database each time it starts (`python -m app.serve`);
+   - the admin login is created from the laptop.
+
+   Setup: [`render.yaml`](../render.yaml) and [DEPLOY.md](DEPLOY.md).
+6. **The phone as a camera** (decided 2026-12-07, step 7d, after the deploy). The dashboard in a phone's browser sends its camera's pictures, 960 px wide, through the backend to whichever worker is connected, laptop or Colab. Phone browsers allow the camera only on `https://` sites, which the deploy provides.

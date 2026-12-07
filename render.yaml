@@ -1,0 +1,50 @@
+# Render Blueprint: the backend (FastAPI) and the dashboard (static site). Steps: docs/DEPLOY.md.
+# In Render: New > Blueprint > this repo. Render asks for each value marked `sync: false`.
+# Secrets are typed into Render, never written here.
+
+services:
+  - type: web
+    name: office-activity-tracker-api
+    runtime: python
+    plan: free
+    region: ohio # next to the Neon database (AWS US East 2)
+    rootDir: backend # only changes under backend/ redeploy it
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m app.serve # updates the database, then serves on $PORT
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.9 # what the laptop runs; Render's default is newer
+      - key: DATABASE_URL # the Neon production branch
+        sync: false
+      - key: WORKER_TOKEN # the same value as in worker\.env and the Colab secret
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: FRONTEND_ORIGIN # the dashboard's address
+        sync: false
+
+  - type: web
+    name: office-activity-tracker
+    runtime: static
+    rootDir: frontend # only changes under frontend/ rebuild it
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./out
+    autoDeployTrigger: commit
+    envVars:
+      - key: NEXT_PUBLIC_API_URL # the backend's address, fixed into the site when it is built
+        sync: false
+    headers:
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(self), microphone=(), geolocation=()

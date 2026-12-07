@@ -111,7 +111,7 @@ Add `--url https://<your backend>` to control a backend that isn't on this lapto
 
 **On Colab:** open `notebooks/colab_worker.ipynb` in Colab. It clones this repo, so push first. Put the videos in a Drive folder, add `WORKER_TOKEN` in Colab Secrets, fill in the backend's public address, and run all. The notebook explains each step.
 
-Until the backend is deployed, Colab can't reach `127.0.0.1` on this laptop. Give the local backend a temporary public address with a free [Cloudflare quick tunnel](https://github.com/cloudflare/cloudflared/releases) (`cloudflared-windows-amd64.exe`), and use the `https://….trycloudflare.com` address it prints. The address changes each time the tunnel restarts.
+With the backend on Render, put its address in `BACKEND_URL`: see [docs/DEPLOY.md](docs/DEPLOY.md). With the backend on the laptop, Colab can't reach `127.0.0.1`. Give the local backend a temporary public address with a free [Cloudflare quick tunnel](https://github.com/cloudflare/cloudflared/releases) (`cloudflared-windows-amd64.exe`), and use the `https://….trycloudflare.com` address it prints. The address changes each time the tunnel restarts.
 
 ```powershell
 cloudflared-windows-amd64.exe tunnel --url http://127.0.0.1:8765
@@ -189,5 +189,11 @@ cd frontend
 $env:E2E_WORKER_CMD = ".venv\Scripts\python.exe -m service --worker-id laptop"; $env:E2E_WORKER_CWD = "..\worker"
 npx playwright test camera-list                       # plus E2E_EMAIL and E2E_PASSWORD as above
 ```
+
+## Deploy on Render (plan step 9)
+
+The dashboard and backend run on Render's free plan, on the Neon `production` branch. The models still run on the laptop or on Colab, which connect to Render instead of the laptop backend. [`render.yaml`](render.yaml) describes both services. [docs/DEPLOY.md](docs/DEPLOY.md) has the steps, and the free plan's limits: 5 GB of data a month, and sleep after 15 minutes.
+
+Render starts the backend with `python -m app.serve`, which updates the database and then serves on `$PORT`. Don't run it on the laptop while your own backend is running on the same database: both would pick up the same running session.
 
 Results of each step are in `docs/results/`.

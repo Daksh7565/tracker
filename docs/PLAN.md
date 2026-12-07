@@ -108,6 +108,15 @@ Added 2026-12-05, before step 8.
 - **Done when:** you approve the screenshots, and the step 7 and 7b browser tests pass on the new pages.
 - **Status: done 2026-12-05, checked by the browser tests; you approved stage 1 (Home, login, sidebar), and the rest is for your review.** Results are in [results/step7c-redesign.md](results/step7c-redesign.md).
 
+### Step 7d: The phone as a camera
+
+Added 2026-12-07; it comes after step 9, because phone browsers allow the camera only on `https://` sites.
+- **What it does:** on the dashboard in a phone's browser, "Use this phone's camera" sends the camera's pictures, 960 px wide, through the backend to whichever worker is connected, laptop or Colab. The phone shows the marked-up live view as usual.
+- **Covers Colab too:** any browser becomes a camera, so this replaces the laptop relay program proposed earlier.
+- **Tested with:** Chromium's fake camera playing a Pexels clip, so no real camera is switched on. You then try it on your phone.
+- **Done when:** a session runs from the phone's camera on the Render site with the worker on Colab.
+- **Status: planned.**
+
 ### Step 8: Test on your office clips
 
 - **You:** gather the clips, and hand-label about 10 minutes of them in a simple CSV (person, state, from, to). I'll give you a template.
@@ -117,7 +126,15 @@ Added 2026-12-05, before step 8.
 ### Step 9: Deploy
 
 - Set up the Neon `production` branch, the Render Web Service (backend) and Static Site (frontend), and the environment variables. Point the worker at the deployed URL.
+- **Moved before step 8** on 2026-12-07, so the dashboard can be used from a phone. Free plan, no card, and Neon `production` starting empty.
 - **Done when:** the step 7 flow works on the Render URLs.
+- **Status: the repo side is ready, and the deploy itself is yours.** Steps are in [DEPLOY.md](DEPLOY.md), and the setup is in [`render.yaml`](../render.yaml).
+  - **Checked on the laptop:**
+    - the setup file passes Render's published schema;
+    - `python -m app.serve` builds an empty database (SQLite) through migration 0003, serves, answers `/api/health`, and allows only the dashboard's address;
+    - it refuses to start when the database update fails;
+    - the frontend lock file has the Linux packages Render's build needs.
+  - **Not checked:** anything on Render itself.
 
 ## What I need from you
 
