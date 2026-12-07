@@ -48,7 +48,7 @@ export type OverviewOut = {
 };
 
 // device: a camera plugged into the worker's computer (webcam, phone-as-webcam, OBS Virtual Camera), by name.
-export type SourceType = "file" | "device" | "rtsp";
+export type SourceType = "file" | "device" | "rtsp" | "browser"; // browser: source_uri is "back" or "front"
 
 export type Camera = {
   id: string;

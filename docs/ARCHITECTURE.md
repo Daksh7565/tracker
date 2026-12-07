@@ -65,7 +65,7 @@ The system watches one camera at a time, finds each person, and decides every mo
 **Key decisions**
 
 - **The worker connects out to the backend.** Colab needs no tunnel or public endpoint, and the same design works later from an office network behind a firewall.
-- **Video never leaves the worker.** Only results and a small preview stream cross the internet. That means low lag, low bandwidth, and no recordings stored anywhere.
+- **Video never leaves the worker,** except for a phone camera (step 7d). Only results and a small preview stream cross the internet. That means low lag, low bandwidth, and no recordings stored anywhere. A phone camera's pictures do travel, from the phone through the backend to the worker. They are held only until the worker takes them, and never stored.
 - **The backend owns the database.** The worker holds only a worker token, never database credentials.
 - **The worker host is swappable.** The worker is plain Python plus ONNX model files. Moving from Colab to Modal, Vast.ai or an office PC changes only where it runs.
 
@@ -210,7 +210,7 @@ IDs are UUIDs created by whichever part makes the row, so the worker can create 
 | Table | Main columns |
 |---|---|
 | `users` | id, email, password_hash, created_at |
-| `cameras` | id, name (unique among the cameras in the list, case ignored; a removed camera's name can be used again), source_type (`file` / `device` / `rtsp`), source_uri, is_active (false = removed from the list). For `device`, source_uri is the camera's name on the worker's computer, e.g. `OBS Virtual Camera` |
+| `cameras` | id, name (unique among the cameras in the list, case ignored; a removed camera's name can be used again), source_type (`file` / `device` / `browser` / `rtsp`), source_uri, is_active (false = removed from the list). For `device`, source_uri is the camera's name on the worker's computer, e.g. `OBS Virtual Camera`. For `browser` (a phone camera), it is the side it starts with, `back` or `front` |
 | `sessions` | id, camera_id, status (`starting` / `running` / `ended`), started_at, ended_at, end_reason (`stopped` / `switched` / `video_ended` / `worker_lost` / `error`), last_heartbeat_at, error, worker_id and worker_device (which worker ran it, e.g. `laptop`, `ov-gpu, yolo11s`) |
 | `persons` | id, label ("Person 3"), thumbnail (small JPEG), first_seen_at, last_seen_at |
 | `face_embeddings` | id, person_id, vector (128 float32), quality, created_at |
@@ -232,20 +232,24 @@ Writes are **idempotent**: the worker gives each segment its own ID, so a segmen
 
 | Direction | Message | Contents |
 |---|---|---|
-| worker → backend | `hello` | Must be the first message. Worker id, version, device (GPU or CPU), the session it is still running after a reconnect (if any), the video files in its `VIDEO_DIR`, and the names of the cameras on its computer |
+| worker → backend | `hello` | Must be the first message. Worker id, version, device (GPU or CPU), the session it is still running after a reconnect (if any), the video files in its `VIDEO_DIR`, the names of the cameras on its computer, and its `features` (`browser`: it can take phone cameras; the backend won't start a phone camera on a worker without it) |
 | worker → backend | `videos` / `devices` | The video file list or the camera list again, whenever it changes (checked every 30 s). The backend passes both to browsers in `status`, for the Cameras page's menus. It also keeps the latest non-empty camera list in memory after its worker disconnects, and sends it as `last_devices` while no worker is connected. A worker with no camera (Colab) doesn't replace it; a backend restart forgets it |
 | worker → backend | `heartbeat` | every 5 s: session id, fps, queue size |
 | worker → backend | `started` / `video_ended` / `error` | session id; `started` gives the worker's clock at video time 0 |
 | worker → backend | `person_created` / `person_updated` | person id, label, thumbnail, all of their current fingerprints (base64 of 128 float32) |
 | worker → backend | `segment_opened` / `segment_closed` | segment id, session id, person id (null = unidentified), state, times |
 | worker → backend | `live_state` | once a second: people in view, their state, time in that state. Passed to browsers as sent |
-| worker → backend | preview frame | a binary message of JPEG bytes, about 10 a second |
+| worker → backend | preview frame | a binary message of JPEG bytes, about 10 a second; its longer side is at most 640 px |
+| worker → backend | `next_frame` | a phone camera's session is ready for its next picture. Sent as the worker takes a picture, so the next one travels while this one is processed, and again after 1 s with none (a request lost in a reconnect) |
+| backend → worker | phone camera picture | a binary message: the session's 16-byte UUID, then the JPEG. One per `next_frame`, the newest the phone sent, so the worker is never sent more than it uses |
 | backend → worker | `start` / `stop` | session id, camera source, settings, and the gallery with `next_number` (so labels carry on) |
 | backend → worker | `ack` / `nack` | Every person and segment message carries a `msg_id`. `ack` lists the ones saved; the worker deletes them from its buffer. `nack` means it can never be saved (drop it), or with `retry: true` that the database was unavailable (send it again later) |
 
 Person and segment messages are saved by **one saver queue** in the backend: in arrival order, in batches, with one database transaction per batch. Live state and preview frames skip the queue, so a slow database never holds up the live view. Measured with the backend on the laptop, 227 ms from Neon per round trip: saves took seconds, but live messages still reached a browser in 2 ms.
 
-**Browsers** connect to `/ws/live` and send `{"type": "auth", "token": <login token>}` first. They then get `status` messages (worker connected, current session), the worker's `live_state`, and the preview frames. A slow browser only misses preview frames, never status.
+**Browsers** connect to `/ws/live` and send `{"type": "auth", "token": <login token>}` first. They then get `status` messages (worker connected, current session) and the worker's `live_state`. Preview frames come only after `{"type": "frames", "on": true}`: the dashboard sends it while its Live page is on screen, and `on: false` when it leaves or the tab is hidden, because every frame sent counts against Render's 5 GB a month. A slow browser only misses preview frames, never status.
+
+**A phone camera** (step 7d): the dashboard that presses Start asks for its device's camera, starts the session, then connects to `/ws/camera` with `{"type": "auth", "token": ..., "camera_id": ...}`. After `{"type": "ready"}` it sends JPEG pictures as binary messages. It sends up to 10 a second, the longer side at most 960 px, quality 0.7, and takes a new one only once the last has left, so a slow upload lowers the rate instead of adding lag. The backend keeps only the newest and passes it on when the worker asks. A second device connecting for the same camera takes over (the first is closed with code 4000). When the session ends, the link is closed with 4001 and the dashboard lets go of the camera. With no picture for 10 s (the page closed, the phone locked), the worker ends the session with an error.
 
 **When things drop**
 
@@ -263,11 +267,11 @@ Person and segment messages are saved by **one saver queue** in the backend: in 
 |---|---|
 | Home (`/`, no login) | What the tracker does, for someone new: a drawn picture of the Live page (made-up figures), the five steps from camera to dashboard (animated, or step through them), the four states and the active % formula, and what is and isn't kept. A "Log in" button, or "Open dashboard" when already logged in |
 | Login | Admin email and password |
-| Live | The camera list, each with a Start/Stop toggle (one active at a time); the live preview with boxes and labels, under a bar with the camera's name, a LIVE tag for a live camera, the timer and the fps; a side panel of people in view with their state and timer; after a run, how it ended and which worker ran it |
+| Live | The camera list, each with a Start/Stop toggle (one active at a time); the live preview with boxes and labels, under a bar with the camera's name, a LIVE tag for a live camera, the timer and the fps; while this device is a phone camera, a strip saying so, with a button for its other camera; a side panel of people in view with their state and timer; after a run, how it ended and which worker ran it |
 | People | A card per person: face thumbnail, label, current state, the day's working / phone / idle / away time, active % |
 | Person detail | The day as coloured timeline bars per state; daily totals for the last 7 or 30 days |
 | Overview | The day's totals for everyone as five tiles (active %, then each state), each with its last-7-days trend line; the active % tile also shows the change against the earlier days' average. Below, people ranked by active % |
-| Cameras | Add or edit a camera: its name and source. A video file or a live camera on the worker's computer is picked from the lists the worker reports, or typed; an RTSP address is typed. A new live camera takes the camera's own name until one is typed. With no worker connected, the camera menu offers the cameras the last worker reported, and says which worker and when. Names must be unique (any case) |
+| Cameras | Add or edit a camera: its name and source. A video file or a live camera on the worker's computer is picked from the lists the worker reports, or typed; a phone camera needs only the side it starts with (back or front); an RTSP address is typed. A new live camera takes the camera's own name until one is typed. With no worker connected, the camera menu offers the cameras the last worker reported, and says which worker and when. Names must be unique (any case) |
 | Alerts | "Coming soon" |
 | AI summaries | "Coming soon" |
 
@@ -275,7 +279,7 @@ Person and segment messages are saved by **one saver queue** in the backend: in 
 
 - **A static site.** `npm run build` writes plain files to `frontend/out/`, with no server of its own. The backend address is baked in at build time from `NEXT_PUBLIC_API_URL` (default `http://127.0.0.1:8765`). Because the pages are made before any person exists, a person's page is `/person/?id=…&date=…`, not `/person/<id>`.
 - **Login.** The login token is kept in the browser's local storage for its 12 hours, so it survives new tabs and restarts. Any 401 from the API, or the live link closing with code 4401, logs out.
-- **Live data.** One `/ws/live` link per tab gives the status, `live_state` and preview frames. It reconnects after 1–10 s. The other pages read the API and refresh every 10 s while they show today.
+- **Live data.** One `/ws/live` link per tab gives the status, `live_state`, and preview frames while the Live page is on screen. It reconnects after 1–10 s. The other pages read the API and refresh every 10 s while they show today.
 - **Trends.** Overview's trend lines come from `GET /api/overview/daily?days=7` (1 to 90 days): everyone's totals per day, the same shape as a person's daily totals. A day with nothing tracked counts as 0:00 for each state, but has no active % (a gap, not 0 %).
 - **Time.** Days, times and "today" are in the browser's timezone, which is sent to the API with each request.
 - **Look** (redesigned at step 7c). Light theme only, laptop first:
@@ -300,7 +304,7 @@ Person and segment messages are saved by **one saver queue** in the backend: in 
 | Two people cross paths | Track IDs can swap | Phase 2: a periodic face check on people in view |
 | Colab disconnects or gives no GPU | Tracking stops | Laptop CPU fallback; Modal or Vast.ai for live |
 | Render's free plan sleeps | Up to about a minute of cold start; the worker reconnects | Paid Starter plan when live |
-| Render's free plan sends 5 GB a month | Each logged-in dashboard tab gets the preview, about 0.75 GB an hour (estimate). With no card on file, Render pauses the services for the rest of the month when it runs out | Close tabs not in use; send pictures only to a Live page that is on screen (proposed); a card, or a paid plan, when live |
+| Render's free plan sends 5 GB a month | A Live page on screen gets the preview, about 0.75 GB an hour (estimate). A phone camera adds its pictures to the worker, about 1.9 GB an hour (measured on a sample clip at 54 KB each; a real phone's are likely bigger). With no card on file, Render pauses the services for the rest of the month when it runs out | Previews go only to a Live page that is on screen (done in step 7d); a card, or a paid plan, when live |
 | Face fingerprints are biometric data | Legal exposure | Consent before live cameras; no video stored; small thumbnails only |
 
 **The phase 2 model** is chosen from phase 1's measured results. The leading candidate combines two things:
@@ -319,4 +323,4 @@ Person and segment messages are saved by **one saver queue** in the backend: in 
    - the admin login is created from the laptop.
 
    Setup: [`render.yaml`](../render.yaml) and [DEPLOY.md](DEPLOY.md).
-6. **The phone as a camera** (decided 2026-12-07, step 7d, after the deploy). The dashboard in a phone's browser sends its camera's pictures, 960 px wide, through the backend to whichever worker is connected, laptop or Colab. Phone browsers allow the camera only on `https://` sites, which the deploy provides.
+6. **The phone as a camera** (decided 2026-12-07, step 7d, after the deploy). The dashboard in a phone's browser sends its camera's pictures, the longer side at most 960 px, through the backend to whichever worker is connected, laptop or Colab. Phone browsers allow the camera only on `https://` sites, which the deploy provides. A phone camera is a camera on the Cameras page like any other ("2A"); the device that presses Start sends the pictures.

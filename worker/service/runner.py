@@ -24,7 +24,7 @@ from vision.pipeline import Pipeline
 
 from .mapper import SegmentMapper, gallery_from_backend, person_message
 from .settings import WORKER_DIR, Settings
-from .source import RealtimeSource, open_device, resolve_uri
+from .source import BrowserSource, RealtimeSource, open_device, resolve_uri
 
 log = logging.getLogger("session")
 
@@ -63,10 +63,12 @@ def load_models(cfg: dict, settings: Settings) -> Models:
 
 class SessionRunner(threading.Thread):
     def __init__(self, cmd: dict, settings: Settings, cfg: dict, models: Models, sink) -> None:
-        """`sink`: the client. stored(msg), control(msg, ends_session), live(msg), frame(jpeg), finished(runner)."""
+        """`sink`: the client. stored(msg), control(msg, ends_session), live(msg), frame(jpeg), finished(runner),
+        want_frame(session_id) (a browser camera: ask the backend for the next picture)."""
         super().__init__(name="pipeline", daemon=True)
         self.cmd, self.settings, self.cfg, self.models, self.sink = cmd, settings, cfg, models, sink
         self.session_id: str = cmd["session_id"]
+        self.source: RealtimeSource | BrowserSource | None = None
         self._stop_requested = threading.Event()
         self._frame_times: deque[float] = deque(maxlen=50)
         pc = cfg.get("pipeline", {})
@@ -81,6 +83,11 @@ class SessionRunner(threading.Thread):
 
     def request_stop(self) -> None:
         self._stop_requested.set()
+
+    def feed(self, jpeg: bytes) -> None:
+        """A browser camera's picture, from the backend."""
+        if isinstance(self.source, BrowserSource):
+            self.source.push(jpeg)
 
     def run(self) -> None:
         try:
@@ -103,11 +110,14 @@ class SessionRunner(threading.Thread):
             if kind == "device":  # a camera on this computer, by name
                 source = RealtimeSource(uri, self.process_fps, live=True, label=f"camera {uri!r}",
                                         opener=lambda: open_device(uri))  # fmt: skip
+            elif kind == "browser":  # a phone's camera, sent by its dashboard through the backend
+                source = BrowserSource(f"camera {cam['name']!r}", lambda: self.sink.want_frame(self.session_id))
             else:
                 source = RealtimeSource(uri, self.process_fps, live=kind == "rtsp", loop=bool(opts.get("loop")))
         except OSError as e:
             self._error(str(e))
             return
+        self.source = source
         fc = self.cfg.get("faces", {})
         gallery = gallery_from_backend(self.cmd.get("gallery") or {}, int(fc.get("gallery_max_per_person", 10)))
         identity = None

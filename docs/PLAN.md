@@ -111,11 +111,12 @@ Added 2026-12-05, before step 8.
 ### Step 7d: The phone as a camera
 
 Added 2026-12-07; it comes after step 9, because phone browsers allow the camera only on `https://` sites.
-- **What it does:** on the dashboard in a phone's browser, "Use this phone's camera" sends the camera's pictures, 960 px wide, through the backend to whichever worker is connected, laptop or Colab. The phone shows the marked-up live view as usual.
+- **What it does:** a "Phone camera" is added on the Cameras page like any camera, with the side it starts with (back or front). The device that presses Start sends its camera's pictures through the backend to whichever worker is connected, laptop or Colab. The pictures are up to 10 a second, with the longer side at most 960 px. The phone shows the marked-up live view as usual.
 - **Covers Colab too:** any browser becomes a camera, so this replaces the laptop relay program proposed earlier.
+- **Also in this step:** preview pictures go only to a Live page that is on screen, to save Render's data.
 - **Tested with:** Chromium's fake camera playing a Pexels clip, so no real camera is switched on. You then try it on your phone.
 - **Done when:** a session runs from the phone's camera on the Render site with the worker on Colab.
-- **Status: planned.**
+- **Status: built and tested on the laptop 2026-12-07; your phone and Colab are next.** Results are in [results/step7d-phone-camera.md](results/step7d-phone-camera.md).
 
 ### Step 8: Test on your office clips
 

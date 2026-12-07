@@ -1,8 +1,9 @@
 "use client";
 
 // The live link to the backend (/ws/live): worker and session status, the people in view once a
-// second, and preview frames about 5 a second. One connection for the whole dashboard; it reconnects
+// second, and preview frames about 10 a second. One connection for the whole dashboard; it reconnects
 // by itself. Frames are kept apart from the rest so a new frame only re-renders the preview.
+// Frames come only while a page that shows them (Live) is on screen: the server pays for every one sent.
 
 import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
 
@@ -29,6 +30,7 @@ class LiveStore {
   private retry: ReturnType<typeof setTimeout> | null = null;
   private delay = 1000;
   private closed = false;
+  private frameWanters = 0; // pages on screen that show the preview
 
   constructor(private token: string) {}
 
@@ -54,6 +56,24 @@ class LiveStore {
     return () => this.frameSubs.delete(fn);
   };
 
+  /** Ask for preview frames; call what it returns when they are no longer shown. */
+  wantFrames = () => {
+    if (++this.frameWanters === 1) this.sendFrames();
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      if (--this.frameWanters === 0) {
+        this.sendFrames();
+        this.setFrame(null);
+      }
+    };
+  };
+
+  private sendFrames() {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ type: "frames", on: this.frameWanters > 0 }));
+  }
+
   private set(patch: Partial<LiveSnapshot>) {
     this.snap = { ...this.snap, ...patch };
     this.subs.forEach((fn) => fn());
@@ -71,10 +91,13 @@ class LiveStore {
     const ws = new WebSocket(WS_URL);
     ws.binaryType = "blob";
     this.ws = ws;
-    ws.onopen = () => ws.send(JSON.stringify({ type: "auth", token: this.token }));
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ type: "auth", token: this.token }));
+      if (this.frameWanters > 0) this.sendFrames(); // the server starts with frames off
+    };
     ws.onmessage = (e) => {
       if (typeof e.data !== "string") {
-        if (this.snap.status?.session) this.setFrame(URL.createObjectURL(e.data as Blob));
+        if (this.snap.status?.session && this.frameWanters > 0) this.setFrame(URL.createObjectURL(e.data as Blob));
         return;
       }
       const m = JSON.parse(e.data);
@@ -130,8 +153,26 @@ export function useLive(): LiveSnapshot {
   );
 }
 
+/** The newest preview frame. Frames are asked for while the calling page is on screen, and not when
+ *  the tab is hidden or the phone is locked. */
 export function useFrame(): string | null {
   const store = useStore();
+  useEffect(() => {
+    let release: (() => void) | null = null;
+    const update = () => {
+      if (document.visibilityState === "visible") release ??= store.wantFrames();
+      else if (release) {
+        release();
+        release = null;
+      }
+    };
+    update();
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      document.removeEventListener("visibilitychange", update);
+      release?.();
+    };
+  }, [store]);
   return useSyncExternalStore(
     store.subscribeFrame,
     () => store.frame,

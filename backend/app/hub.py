@@ -3,8 +3,15 @@
 - The worker connects OUT to /ws/worker with the worker token. Its first message must be `hello`.
   A newer worker connection replaces an older one; the older is closed with code 4000 and stops.
 - Browsers connect to /ws/live and send {"type": "auth", "token": <login token>} first. They then get
-  `status` messages, the worker's `live_state` messages as sent, and preview JPEGs as binary frames.
-  A slow browser only ever misses preview frames, never status.
+  `status` messages and the worker's `live_state` messages as sent. Preview JPEGs (binary frames) go
+  only to a browser that asked with {"type": "frames", "on": true}: the dashboard does so while its
+  Live page is on screen, to save data. A slow browser only ever misses preview frames, never status.
+- A browser camera (source type "browser"): the dashboard that pressed Start connects to /ws/camera
+  with {"type": "auth", "token": ..., "camera_id": ...} and sends JPEG pictures as binary frames. Only
+  the newest is kept. The worker asks for one with `next_frame` when it is ready, and gets it as a
+  binary frame: the session's 16-byte UUID, then the JPEG. So the worker is sent no more pictures than
+  it uses. A newer camera connection replaces an older one (code 4000); the camera link is closed with
+  code 4001 when the session ends, and refused with 4409 when that camera isn't running.
 - One camera at a time: start/stop/switch run one at a time under `control`.
 - No heartbeat for `heartbeat_timeout_seconds`: the session ends as `worker_lost` at the last heartbeat.
 - Live messages (live_state, preview frames, heartbeats) are relayed at once. Everything that touches
@@ -39,6 +46,7 @@ log = logging.getLogger("hub")
 _worker_msg = TypeAdapter(WorkerMsg)
 HELLO_TIMEOUT = 10.0
 AUTH_TIMEOUT = 10.0
+MAX_PICTURE_BYTES = 2_000_000  # a browser camera's picture; 960 px JPEGs are about 40-100 KB
 HEARTBEAT_DB_EVERY = timedelta(seconds=15)  # the database copy only matters after a backend restart
 MAX_BATCH = 200
 STORED = ("person_created", "person_updated", "segment_opened", "segment_closed")
@@ -53,6 +61,7 @@ class HubError(Exception):
 @dataclass
 class _Active(store.ActiveSession):
     camera_name: str = ""
+    source_type: str = ""
 
 
 class _Browser:
@@ -62,6 +71,7 @@ class _Browser:
         self.ws = ws
         self.texts: collections.deque[str] = collections.deque(maxlen=200)
         self.frame: bytes | None = None
+        self.wants_frames = False  # set by the dashboard while its Live page is on screen
         self.wake = asyncio.Event()
 
     def send_text(self, text: str) -> None:
@@ -84,6 +94,15 @@ class _Browser:
                     await self.ws.send_bytes(frame)
 
 
+@dataclass
+class _Feed:
+    """The browser sending a browser camera's pictures, and the newest picture not yet sent on."""
+
+    ws: WebSocket
+    session_id: uuid.UUID
+    picture: bytes | None = None
+
+
 def _info(hello) -> dict:
     return {"worker_id": hello.worker_id, "version": hello.version, "device": hello.device, "videos": hello.videos,
             "devices": hello.devices}  # fmt: skip
@@ -103,6 +122,9 @@ class Hub:
         self.worker_connected_at: datetime | None = None
         self.worker_last_heartbeat: datetime | None = None
         self.worker_stats: dict = {}
+        self.worker_features: set[str] = set()  # what the worker can do beyond the basics, e.g. "browser"
+        self.feed: _Feed | None = None  # the browser camera's sender, while one is connected
+        self.feed_wanted: uuid.UUID | None = None  # the session the worker wants its next picture for
         # The latest non-empty camera list any worker reported, so the Cameras page can still offer it
         # while no worker is connected. A worker without cameras (Colab) doesn't replace it.
         self.last_devices: KnownCameras | None = None
@@ -129,7 +151,10 @@ class Hub:
 
         def find(db):
             a = store.find_active(db)
-            return _Active(**vars(a), camera_name=store.get_camera(db, a.camera_id).name) if a else None
+            if a is None:
+                return None
+            cam = store.get_camera(db, a.camera_id)
+            return _Active(**vars(a), camera_name=cam.name, source_type=cam.source_type)
 
         self.active = await self.db(find)
         self._saver_task = asyncio.create_task(self._saver())
@@ -195,6 +220,9 @@ class Hub:
                 raise HubError(404, "Camera not found")
             if not cam.is_active:
                 raise HubError(409, "This camera was removed")
+            if cam.source_type == "browser" and "browser" not in self.worker_features:
+                raise HubError(409, "The connected worker is too old for browser cameras. Update it (git pull) "
+                                    "and start it again.")  # fmt: skip
             now = utcnow()
             if self.active is not None:
                 if self.active.camera_id == camera_id:  # already running: nothing to do
@@ -207,7 +235,8 @@ class Hub:
                 return store.create_session(db, camera_id, now, wid, wdev), store.gallery(db)
 
             sess, gallery = await self.db(create)
-            self.active = _Active(sess.id, camera_id, "starting", sess.started_at, None, wid, wdev, camera_name=cam.name)
+            self.active = _Active(sess.id, camera_id, "starting", sess.started_at, None, wid, wdev, camera_name=cam.name,
+                                  source_type=cam.source_type)  # fmt: skip
             sent = await self.send_worker({
                 "type": "start",
                 "session_id": str(sess.id),
@@ -234,6 +263,12 @@ class Hub:
         a = self.active
         out = await self.db(store.end_session, a.id, reason, at, error)
         self.active = None
+        self.feed_wanted = None
+        feed = self.feed
+        if feed is not None and feed.session_id == a.id:
+            self.feed = None
+            with contextlib.suppress(Exception):
+                await feed.ws.close(code=4001, reason="the camera stopped")
         if notify:
             await self.send_worker({"type": "stop", "session_id": str(a.id), "reason": reason})
         self.broadcast_status()
@@ -278,7 +313,7 @@ class Hub:
             return
 
         old, self.worker = self.worker, ws
-        self.worker_info = _info(hello)
+        self.worker_info, self.worker_features, self.feed_wanted = _info(hello), set(hello.features), None
         self._remember_devices()
         self.worker_connected_at, self.worker_last_heartbeat, self.worker_stats = utcnow(), None, {}
         if old is not None:
@@ -295,7 +330,8 @@ class Hub:
                 if msg.get("bytes") is not None:
                     if self.active is not None and self.worker is ws:
                         for b in list(self.browsers):
-                            b.send_frame(msg["bytes"])
+                            if b.wants_frames:
+                                b.send_frame(msg["bytes"])
                 elif msg.get("text") is not None:
                     await self._on_text(ws, msg["text"])
         except (WebSocketDisconnect, RuntimeError):
@@ -303,7 +339,7 @@ class Hub:
         finally:
             if self.worker is ws:
                 self._remember_devices()  # its cameras were there until now
-                self.worker = None
+                self.worker, self.feed_wanted = None, None
                 log.info("worker disconnected")
                 self.broadcast_status()
 
@@ -334,7 +370,7 @@ class Hub:
             return
 
         if m.type == "hello":
-            self.worker_info = _info(m)
+            self.worker_info, self.worker_features = _info(m), set(m.features)
             self._remember_devices()
             await self._on_hello(ws, m)
         elif m.type in ("videos", "devices"):
@@ -347,6 +383,10 @@ class Hub:
                 self.broadcast_text(text)
         elif m.type == "heartbeat":
             await self._on_heartbeat(ws, m)
+        elif m.type == "next_frame":
+            if self.worker is ws and self.active is not None and m.session_id == self.active.id:
+                self.feed_wanted = m.session_id
+                await self._send_feed()
         else:  # stored messages, started, video_ended, error: in order, through the saver
             await self._queue.put((ws, m, utcnow()))
 
@@ -443,14 +483,7 @@ class Hub:
 
     async def run_browser(self, ws: WebSocket) -> None:
         await ws.accept()
-        try:
-            first = await asyncio.wait_for(ws.receive_json(), AUTH_TIMEOUT)
-            token = first.get("token") if isinstance(first, dict) and first.get("type") == "auth" else None
-            uid = read_token(token or "", self.settings.jwt_secret)
-            ok = uid is not None and await self.db(lambda db: db.get(User, uid) is not None)
-        except (TimeoutError, WebSocketDisconnect, ValueError):
-            ok = False
-        if not ok:
+        if await self._login(ws) is None:
             with contextlib.suppress(Exception):
                 await ws.close(code=4401, reason="log in first")
             return
@@ -460,11 +493,78 @@ class Hub:
         b.send_text(json.dumps({"type": "status", **self.status().model_dump(mode="json")}))
         pump = asyncio.create_task(b.pump())
         try:
-            while True:  # browsers only listen; this just notices when they leave
-                if (await ws.receive())["type"] == "websocket.disconnect":
+            while True:  # browsers mostly listen; they only say whether they want preview frames
+                msg = await ws.receive()
+                if msg["type"] == "websocket.disconnect":
                     break
+                with contextlib.suppress(ValueError, TypeError, AttributeError):
+                    m = json.loads(msg.get("text") or "null")
+                    if m.get("type") == "frames":
+                        b.wants_frames = m.get("on") is True
         except (WebSocketDisconnect, RuntimeError):
             pass
         finally:
             self.browsers.discard(b)
             pump.cancel()
+
+    async def _login(self, ws: WebSocket) -> dict | None:
+        """The first message, if it carries a valid login token for an existing user."""
+        try:
+            first = await asyncio.wait_for(ws.receive_json(), AUTH_TIMEOUT)
+            token = first.get("token") if isinstance(first, dict) and first.get("type") == "auth" else None
+            uid = read_token(token or "", self.settings.jwt_secret)
+            if uid is not None and await self.db(lambda db: db.get(User, uid) is not None):
+                return first
+        except (TimeoutError, WebSocketDisconnect, ValueError):
+            pass
+        return None
+
+    # -- browser cameras ------------------------------------------------------------------------------
+
+    async def run_camera(self, ws: WebSocket) -> None:
+        await ws.accept()
+        first = await self._login(ws)
+        if first is None:
+            with contextlib.suppress(Exception):
+                await ws.close(code=4401, reason="log in first")
+            return
+        a = self.active
+        if a is None or a.source_type != "browser" or str(a.camera_id) != str(first.get("camera_id")):
+            with contextlib.suppress(Exception):
+                await ws.close(code=4409, reason="this camera is not running")
+            return
+
+        old, feed = self.feed, _Feed(ws, a.id)
+        self.feed = feed
+        if old is not None:
+            with contextlib.suppress(Exception):
+                await old.ws.close(code=4000, reason="another device took over this camera")
+        log.info("browser camera connected for session %s", a.id)
+        try:
+            await ws.send_json({"type": "ready", "session_id": str(a.id)})
+            while True:
+                msg = await ws.receive()
+                if msg["type"] == "websocket.disconnect":
+                    break
+                pic = msg.get("bytes")
+                if pic and self.feed is feed and len(pic) <= MAX_PICTURE_BYTES and pic[:2] == b"\xff\xd8":
+                    feed.picture = pic  # only the newest is kept
+                    await self._send_feed()
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            if self.feed is feed:
+                self.feed = None
+                log.info("browser camera disconnected")
+
+    async def _send_feed(self) -> None:
+        """Send the worker the newest picture, if it has asked for one and there is one it hasn't had."""
+        feed, a, worker = self.feed, self.active, self.worker
+        if feed is None or feed.picture is None or a is None or worker is None:
+            return
+        if self.feed_wanted != a.id or feed.session_id != a.id:
+            return
+        pic, feed.picture, self.feed_wanted = feed.picture, None, None
+        with contextlib.suppress(Exception):  # the worker is gone: its reader loop cleans up
+            async with self._send_lock:
+                await worker.send_bytes(a.id.bytes + pic)

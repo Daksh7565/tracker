@@ -6,7 +6,7 @@ import useSWR from "swr";
 
 import { Button, Card, CardHeader, Empty, ErrorNote, Loading, PageTitle, Pill, Skeleton, cx } from "@/components/ui";
 import { api } from "@/lib/api";
-import { KINDS, kindOf } from "@/lib/cameraKinds";
+import { KINDS, kindOf, sideLabel } from "@/lib/cameraKinds";
 import { useLive } from "@/lib/live";
 import { useToast } from "@/lib/toast";
 import { browserTz, dayIn, fmtDay, fmtTime } from "@/lib/format";
@@ -43,7 +43,7 @@ export default function CamerasPage() {
     <>
       <PageTitle
         title="Cameras"
-        sub="A video file the worker plays, a live camera plugged into the worker's computer (webcam, phone, OBS), or an RTSP address."
+        sub="A video file the worker plays, a live camera plugged into the worker's computer (webcam, Iriun, OBS), a phone's own camera sent from this dashboard, or an RTSP address."
         right={
           editing === null && (
             <Button variant="primary" onClick={() => setEditing("new")}>
@@ -132,7 +132,7 @@ export default function CamerasPage() {
                       <td className="py-3 max-sm:col-span-2 max-sm:row-start-2 max-sm:p-0 max-sm:pl-12">
                         <div className="flex items-center gap-2">
                           <Pill>{kind.tag}</Pill>
-                          <span className="break-all">{c.source_uri}</span>
+                          <span className="break-all">{c.source_type === "browser" ? sideLabel(c.source_uri) : c.source_uri}</span>
                         </div>
                         {warning && (
                           <div className="mt-1 flex items-center gap-1 text-xs text-ink-2">
@@ -236,6 +236,7 @@ function CameraForm({
   const [file, setFile] = usePick(videos, current("file"));
   const [device, setDevice] = usePick(cameraList, current("device"));
   const [rtsp, setRtsp] = useState(current("rtsp") ?? "");
+  const [side, setSide] = useState(current("browser") === "front" ? "front" : "back");
   // A new live camera takes the camera's own name until a name is typed. An existing camera keeps its name.
   const [typedName, setTypedName] = useState<string | null>(camera?.name ?? null);
   const autoName = typedName === null && kind === "device" ? pickValue(device) : "";
@@ -243,7 +244,7 @@ function CameraForm({
   const clash = taken.includes(name.trim().toLowerCase());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const uri = kind === "file" ? pickValue(file) : kind === "device" ? pickValue(device) : rtsp.trim();
+  const uri = kind === "file" ? pickValue(file) : kind === "device" ? pickValue(device) : kind === "browser" ? side : rtsp.trim();
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -264,7 +265,7 @@ function CameraForm({
   return (
     <Card className="mb-6 border-brand/25 ring-4 ring-brand/5">
       <CardHeader title={camera ? `Edit ${camera.name}` : "Add a camera"} sub="Give it a name, then pick where its pictures come from." />
-      <form onSubmit={submit} className="grid gap-5 px-5 pb-5 md:grid-cols-[1fr_auto_2fr]">
+      <form onSubmit={submit} className="grid gap-5 px-5 pb-5 xl:grid-cols-[1fr_auto_2fr]">
         <div>
           <label htmlFor="cam-name" className="text-sm font-medium">
             Name
@@ -294,12 +295,13 @@ function CameraForm({
         </div>
         <fieldset>
           <legend className="text-sm font-medium">Source</legend>
-          <div className="mt-1.5 flex h-10 gap-0.5 rounded-lg border border-hairline bg-page p-0.5 text-sm">
+          {/* Two by two on a phone; one row from sm up. */}
+          <div className="mt-1.5 grid grid-cols-2 gap-0.5 rounded-lg border border-hairline bg-page p-0.5 text-sm sm:flex">
             {KINDS.map(({ kind: k, label, icon: Icon }) => (
               <label
                 key={k}
                 className={cx(
-                  "flex cursor-pointer items-center gap-1.5 rounded-md px-3 whitespace-nowrap has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-brand",
+                  "flex h-9 cursor-pointer items-center gap-1.5 rounded-md px-3 whitespace-nowrap has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-brand",
                   kind === k ? "bg-surface font-medium text-brand shadow-card" : "text-ink-2 hover:text-ink",
                 )}
               >
@@ -348,6 +350,24 @@ function CameraForm({
                     : `${count(devices.length, "camera")} on the worker's computer. For OBS, click Start Virtual Camera in OBS first.`
               }
             />
+          )}
+          {kind === "browser" && (
+            <fieldset>
+              <legend className="text-sm font-medium">Starts with</legend>
+              <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-2 text-sm">
+                {(["back", "front"] as const).map((s) => (
+                  <label key={s} className="flex h-10 cursor-pointer items-center gap-2">
+                    <input type="radio" name="side" value={s} checked={side === s} onChange={() => setSide(s)} className="size-4 accent-[#5b45e0]" />
+                    {sideLabel(s)}
+                  </label>
+                ))}
+              </div>
+              <p className="mt-1 text-xs text-ink-2">
+                The pictures come from the phone (or computer) that presses Start, through this dashboard in its browser, to the
+                worker on the laptop or Colab. Keep that page open, with the screen on, while it tracks. You can switch to the other
+                camera while it runs.
+              </p>
+            </fieldset>
           )}
           {kind === "rtsp" && (
             <>

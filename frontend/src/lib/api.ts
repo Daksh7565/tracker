@@ -5,6 +5,7 @@ import { clearSession, getToken } from "./auth";
 // Set NEXT_PUBLIC_API_URL when building for Render; on the laptop the backend is on port 8765.
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8765").replace(/\/+$/, "");
 export const WS_URL = API_URL.replace(/^http/, "ws") + "/ws/live";
+export const CAMERA_WS_URL = API_URL.replace(/^http/, "ws") + "/ws/camera";
 
 export class ApiError extends Error {
   constructor(

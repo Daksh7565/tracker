@@ -28,7 +28,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 STATES = ("working", "phone", "idle", "away")
 ACTIVE_STATES = ("working",)
-SOURCE_TYPES = ("file", "rtsp", "device")  # device: a camera plugged into the worker's computer
+SOURCE_TYPES = ("file", "rtsp", "device", "browser")  # device: on the worker's computer; browser: sent by a web page
 SESSION_STATUSES = ("starting", "running", "ended")
 END_REASONS = ("stopped", "switched", "video_ended", "worker_lost", "error")
 EMBEDDING_BYTES = 128 * 4  # SFace: 128 float32

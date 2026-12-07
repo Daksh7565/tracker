@@ -1,6 +1,6 @@
 "use client";
 
-import { Play, ScanEye, Square, Timer, Video } from "lucide-react";
+import { Play, ScanEye, Smartphone, Square, SwitchCamera, Timer, Video } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import useSWR from "swr";
@@ -8,7 +8,8 @@ import useSWR from "swr";
 import { Avatar } from "@/components/Avatar";
 import { Button, Card, CardHeader, Empty, ErrorNote, Loading, PageTitle, Pill, Skeleton, StateBadge, cx } from "@/components/ui";
 import { api } from "@/lib/api";
-import { kindOf } from "@/lib/cameraKinds";
+import { kindOf, sourceText } from "@/lib/cameraKinds";
+import { useCameraFeed } from "@/lib/cameraFeed";
 import { useNow } from "@/lib/clock";
 import { browserTz, fmtDuration, fmtTime } from "@/lib/format";
 import { useFrame, useLive } from "@/lib/live";
@@ -53,13 +54,19 @@ function CameraList({ cameras, error }: { cameras?: Camera[]; error?: unknown })
   const [loop, setLoop] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
+  const [feed, feeder] = useCameraFeed();
 
   async function act(cam: Camera, what: "start" | "stop") {
     setBusy(cam.id);
     setActionError(null);
     try {
-      const body = what === "start" ? { loop: cam.source_type === "file" && loop } : undefined;
-      await api(`/api/cameras/${cam.id}/${what}`, { method: "POST", body });
+      if (what === "start" && cam.source_type === "browser") {
+        await feeder.start(cam); // asks for this device's camera, then starts the session and sends
+      } else {
+        const body = what === "start" ? { loop: cam.source_type === "file" && loop } : undefined;
+        await api(`/api/cameras/${cam.id}/${what}`, { method: "POST", body });
+        if (what === "stop" && feed.cameraId === cam.id) feeder.stop(null);
+      }
       if (what === "stop") toast({ tone: "success", title: `Stopped ${cam.name}` });
       else toast({ tone: "success", title: running ? `Switching to ${cam.name}` : `Starting ${cam.name}` });
     } catch (e) {
@@ -124,7 +131,7 @@ function CameraList({ cameras, error }: { cameras?: Camera[]; error?: unknown })
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-medium">{c.name}</div>
                   <div className="truncate text-xs text-ink-2" title={c.source_uri}>
-                    {c.source_type === "device" ? `Live camera · ${c.source_uri}` : c.source_uri}
+                    {sourceText(c)}
                   </div>
                 </div>
                 {isRunning ? (
@@ -148,7 +155,7 @@ function CameraList({ cameras, error }: { cameras?: Camera[]; error?: unknown })
           })}
         </ul>
       )}
-      {(cameras?.some((c) => c.source_type === "file") || (!workerOn && status) || !!actionError) && (
+      {(cameras?.some((c) => c.source_type === "file") || (!workerOn && status) || !!actionError || !!feed.error) && (
         <div className="space-y-2 border-t border-hairline px-4 py-3">
           {cameras?.some((c) => c.source_type === "file") && (
             <label className="flex items-center gap-2 text-sm">
@@ -157,7 +164,7 @@ function CameraList({ cameras, error }: { cameras?: Camera[]; error?: unknown })
             </label>
           )}
           {!workerOn && status && <p className="text-xs text-ink-2">The worker isn&apos;t connected. Start it on Colab or the laptop first.</p>}
-          <ErrorNote error={actionError} />
+          <ErrorNote error={actionError ?? feed.error} />
         </div>
       )}
     </Card>
@@ -229,6 +236,7 @@ function Preview({ session, live: isLive, last }: { session: Session | null; liv
           </div>
         )}
       </div>
+      {session && <Sending cameraId={session.camera_id} />}
       {session && (session.worker_id || running) && (
         <div className="border-t border-hairline px-4 py-3 text-sm text-ink-2">
           Started {fmtTime(session.started_at, browserTz())}
@@ -257,6 +265,27 @@ function Preview({ session, live: isLive, last }: { session: Session | null; liv
         </div>
       )}
     </Card>
+  );
+}
+
+/** This device is the camera: what it sends, and a button to use its other camera. */
+function Sending({ cameraId }: { cameraId: string }) {
+  const [feed, feeder] = useCameraFeed();
+  if (feed.cameraId !== cameraId) return null;
+  const other = feed.side === "back" ? "front" : "back";
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-hairline bg-brand-soft/40 px-4 py-2.5 text-sm">
+      <span className="flex min-w-0 items-start gap-2" role="status">
+        <Smartphone className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden />
+        <span>
+          {feed.phase === "sending" ? `This device is sending its ${feed.side} camera.` : "Connecting this device's camera…"} Keep this page
+          open, with the screen on.
+        </span>
+      </span>
+      <Button size="sm" variant="secondary" onClick={() => feeder.switchSide()}>
+        <SwitchCamera className="size-3.5" aria-hidden /> Use {other} camera
+      </Button>
+    </div>
   );
 }
 

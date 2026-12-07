@@ -35,6 +35,10 @@ def test_upgrade_matches_models_and_downgrade_empties(tmp_path):
     with engine.connect() as conn:  # an expression index, which compare_metadata skips on SQLite
         sql = conn.execute(text("SELECT sql FROM sqlite_master WHERE name = 'uq_cameras_active_name'")).scalar()
     assert sql and "UNIQUE" in sql and "lower(name)" in sql and "WHERE is_active" in sql
+    with engine.connect() as conn:  # one check on the source type, with every kind (compare_metadata skips checks)
+        table = conn.execute(text("SELECT sql FROM sqlite_master WHERE name = 'cameras'")).scalar()
+    assert table.count("source_type IN") == 1
+    assert "source_type IN ('file', 'rtsp', 'device', 'browser')" in table
     command.downgrade(cfg, "base")
     assert set(inspect(engine).get_table_names()) <= {"alembic_version"}
     engine.dispose()

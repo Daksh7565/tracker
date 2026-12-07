@@ -13,7 +13,8 @@ import pytest
 
 from service.mapper import SegmentMapper, decode_vector, encode_vector, gallery_from_backend, person_message
 from service.outbox import Outbox
-from service.source import RealtimeSource, hide_password, list_videos, resolve_uri
+from service.source import BrowserSource, RealtimeSource, hide_password, list_videos, resolve_uri
+from vision.draw import draw_preview
 from vision.faces import Gallery
 
 T0 = datetime(2026, 12, 4, 9, 0, tzinfo=UTC)
@@ -329,3 +330,57 @@ def test_cameras_are_listed_and_opened_by_name(monkeypatch):
 def test_rtsp_passwords_stay_out_of_messages():
     assert hide_password("rtsp://admin:secret@10.0.0.5:554/stream") == "rtsp://10.0.0.5:554/stream"
     assert hide_password("rtsp://10.0.0.5/stream") == "rtsp://10.0.0.5/stream"
+
+
+# -- browser cameras (a phone's camera, through the backend) ----------------------------------------------
+
+
+def jpeg_of(value: int, w: int = 96, h: int = 54) -> bytes:
+    return cv2.imencode(".jpg", np.full((h, w, 3), value, np.uint8))[1].tobytes()
+
+
+def test_browser_source_asks_for_each_picture_and_keeps_the_newest():
+    asks = []
+    src = BrowserSource("camera 'Phone'", lambda: asks.append(1))
+    src.start()
+    assert len(asks) == 1  # asks for the first picture
+    for v in (10, 20, 30):  # three arrive before the pipeline is ready: only the newest is kept
+        src.push(jpeg_of(v))
+    t, frame = src.read(timeout=1)
+    assert frame.shape == (54, 96, 3) and abs(int(frame.mean()) - 30) <= 2 and 0 <= t < 1
+    assert len(asks) == 2  # taking one asks for the next, which travels while this one is processed
+    assert src.read(timeout=0.05) is None  # nothing new yet
+    src.push(b"\xff\xd8 broken")
+    assert src.read(timeout=1) is None  # a broken picture is skipped
+    assert src.frames_read == 1 and src.error is None and not src.ended
+    src.stop()
+    assert src.read(timeout=1) is None
+
+
+def test_browser_source_asks_again_when_nothing_comes():
+    asks = []
+    src = BrowserSource("camera 'Phone'", lambda: asks.append(time.monotonic()), ask_again=0.1)
+    src.start()
+    assert src.read(timeout=0.35) is None
+    assert len(asks) >= 3  # a request lost in a reconnect doesn't stall the camera
+
+
+def test_browser_source_that_stops_ends_with_an_error():
+    src = BrowserSource("camera 'Phone'", lambda: None, stall_seconds=0.2, ask_again=0.05)
+    src.start()
+    src.push(jpeg_of(50))
+    assert src.read(timeout=1) is not None
+    deadline = time.monotonic() + 2
+    while not src.ended and time.monotonic() < deadline:
+        assert src.read(timeout=0.1) is None
+    assert src.ended
+    assert src.error == "camera 'Phone' stopped sending pictures (keep its page open, with the screen on)"
+
+
+def test_preview_fits_the_longer_side_and_never_enlarges():
+    def size(w, h):
+        return draw_preview(np.zeros((h, w, 3), np.uint8), [], 640).shape[:2]
+
+    assert size(1920, 1080) == (360, 640)  # landscape: 640 wide, as before
+    assert size(540, 960) == (640, 360)  # a phone held upright: 640 tall, not enlarged to 640 wide
+    assert size(320, 240) == (240, 320)  # already small: kept

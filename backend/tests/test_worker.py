@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import time
 import uuid
 from datetime import timedelta
 
@@ -21,11 +22,11 @@ def _close_sockets(client):
         close(_open[-1])
 
 
-def connect(client, session_id=None):
+def connect(client, session_id=None, features=None):
     ws = client.websocket_connect("/ws/worker", headers=worker_headers())
     ws.__enter__()
     _open.append(ws)
-    ws.send_json(hello(session_id))
+    ws.send_json(hello(session_id, features))
     return ws
 
 
@@ -441,10 +442,130 @@ def test_browser_gets_status_live_state_and_frames(client, auth, camera):
         assert st["worker"]["connected"] and st["session"]["id"] == sid
         live = {"type": "live_state", "session_id": sid, "people": [{"track": 3, "label": "Person 1",
                                                                       "state": "working", "for_seconds": 12.5}]}
+        ws.send_bytes(b"\xff\xd8not asked for\xff\xd9")  # no frames until the browser asks: saves data
         ws.send_json(live)
-        assert _until(br, "live_state") == live
+        assert br.receive_json() == live
+        br.send_json({"type": "frames", "on": True})  # the Live page is on screen
+        _wait(lambda: all(b.wants_frames for b in hub(client).browsers))
         ws.send_bytes(b"\xff\xd8jpeg\xff\xd9")
         assert br.receive_bytes() == b"\xff\xd8jpeg\xff\xd9"
+        br.send_json({"type": "frames", "on": False})  # it left the screen
+        _wait(lambda: not any(b.wants_frames for b in hub(client).browsers))
         client.post(f"/api/cameras/{camera['id']}/stop", headers=auth)
         _until(br, "status", lambda m: m["session"] is None)  # the stop reaches the browser
     close(ws)
+
+
+# -- browser cameras -------------------------------------------------------------------------------------
+
+
+def hub(client):
+    return client.app.state.hub
+
+
+def token_of(auth: dict) -> str:
+    return auth["Authorization"].split()[1]
+
+
+def _wait(check, timeout: float = 3.0) -> None:
+    """Until `check()` is true: for what another socket's message changed in the hub."""
+    end = time.monotonic() + timeout
+    while not check():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.01)
+
+
+def jpeg(n: int) -> bytes:
+    return b"\xff\xd8" + bytes([n]) * 20 + b"\xff\xd9"
+
+
+def browser_camera(client, auth, name="Phone", side="back") -> dict:
+    r = client.post("/api/cameras", json={"name": name, "source_type": "browser", "source_uri": side}, headers=auth)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def camera_link(client, auth, camera_id):
+    cl = client.websocket_connect("/ws/camera")
+    cl.__enter__()
+    _open.append(cl)
+    cl.send_json({"type": "auth", "token": token_of(auth), "camera_id": str(camera_id)})
+    return cl
+
+
+def closed_with(ws) -> int:
+    with pytest.raises(WebSocketDisconnect) as e:
+        ws.receive_text()
+    return e.value.code
+
+
+def test_a_browser_camera_starts_with_the_back_or_front_camera(client, auth):
+    assert browser_camera(client, auth, "Phone", "front")["source_uri"] == "front"
+    r = client.post("/api/cameras", json={"name": "Odd", "source_type": "browser", "source_uri": "left"}, headers=auth)
+    assert r.status_code == 422
+
+
+def test_a_browser_camera_needs_a_worker_that_can_take_it(client, auth):
+    cam = browser_camera(client, auth)
+    connect(client)  # an older worker: no "browser" feature
+    r = client.post(f"/api/cameras/{cam['id']}/start", headers=auth)
+    assert r.status_code == 409 and "too old" in r.json()["detail"]
+
+
+def test_browser_camera_pictures_reach_the_worker_newest_only(client, auth):
+    cam = browser_camera(client, auth)
+    ws = connect(client, features=["browser"])
+    msg = start(client, auth, ws, cam["id"])
+    assert (msg["camera"]["source_type"], msg["camera"]["source_uri"]) == ("browser", "back")
+    sid = uuid.UUID(msg["session_id"])
+    cl = camera_link(client, auth, cam["id"])
+    assert cl.receive_json() == {"type": "ready", "session_id": str(sid)}
+
+    ws.send_json({"type": "next_frame", "session_id": str(sid)})  # asked first: the picture goes when it comes
+    _wait(lambda: hub(client).feed_wanted == sid)
+    cl.send_bytes(jpeg(1))
+    assert ws.receive_bytes() == sid.bytes + jpeg(1)
+
+    for n in (2, 3, 4):  # sent before the worker asks: only the newest is kept
+        cl.send_bytes(jpeg(n))
+    cl.send_bytes(b"not a picture")  # ignored
+    _wait(lambda: hub(client).feed.picture == jpeg(4))
+    assert hub(client).feed_wanted is None  # nothing goes to the worker until it asks
+    ws.send_json({"type": "next_frame", "session_id": str(sid)})
+    assert ws.receive_bytes() == sid.bytes + jpeg(4)
+    assert hub(client).feed.picture is None  # each picture goes once
+
+    ws.send_json({"type": "next_frame", "session_id": str(uuid.uuid4())})  # not the running session: ignored
+    ws.send_json({"type": "heartbeat", "session_id": str(sid)})
+    _wait(lambda: hub(client).active.last_heartbeat_at is not None)
+    assert hub(client).feed_wanted is None
+
+    client.post(f"/api/cameras/{cam['id']}/stop", headers=auth)
+    assert closed_with(cl) == 4001  # the dashboard stops its camera
+    assert hub(client).feed is None
+
+
+def test_the_camera_link_is_only_for_a_running_browser_camera(client, auth, camera):
+    phone = browser_camera(client, auth)
+    assert closed_with(camera_link(client, auth, phone["id"])) == 4409  # not running
+    ws = connect(client, features=["browser"])
+    running(client, auth, ws, camera["id"], ago(1))
+    assert closed_with(camera_link(client, auth, camera["id"])) == 4409  # running, but a video file
+    with client.websocket_connect("/ws/camera") as cl:
+        cl.send_json({"type": "auth", "token": "junk", "camera_id": phone["id"]})
+        assert closed_with(cl) == 4401
+
+
+def test_a_second_device_takes_over_a_browser_camera(client, auth):
+    cam = browser_camera(client, auth)
+    ws = connect(client, features=["browser"])
+    sid = uuid.UUID(start(client, auth, ws, cam["id"])["session_id"])
+    first = camera_link(client, auth, cam["id"])
+    assert first.receive_json()["type"] == "ready"
+    assert client.post(f"/api/cameras/{cam['id']}/start", headers=auth).json()["id"] == str(sid)  # already running
+    second = camera_link(client, auth, cam["id"])
+    assert second.receive_json()["type"] == "ready"
+    assert closed_with(first) == 4000
+    second.send_bytes(jpeg(7))
+    ws.send_json({"type": "next_frame", "session_id": str(sid)})
+    assert ws.receive_bytes() == sid.bytes + jpeg(7)

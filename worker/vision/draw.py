@@ -130,10 +130,12 @@ def draw_people(img: np.ndarray, views, min_visibility: float = 0.5) -> np.ndarr
 def draw_preview(frame: np.ndarray, views, width: int = 640) -> np.ndarray:
     """The dashboard's live preview: a small copy of the frame with a box and label per person.
 
-    Drawn after shrinking, so the labels stay readable at 640 px. Ghosts are left out.
+    Its longer side is at most `width` px, so a phone held upright isn't enlarged. Drawn after shrinking,
+    so the labels stay readable. Ghosts are left out.
     """
-    s = width / frame.shape[1]
-    img = cv2.resize(frame, (width, int(round(frame.shape[0] * s))), interpolation=cv2.INTER_AREA)
+    s = min(1.0, width / max(frame.shape[:2]))
+    size = (round(frame.shape[1] * s), round(frame.shape[0] * s))
+    img = cv2.resize(frame, size, interpolation=cv2.INTER_AREA) if s < 1 else frame.copy()
     for v in views:
         if v.status == "ghost":
             continue

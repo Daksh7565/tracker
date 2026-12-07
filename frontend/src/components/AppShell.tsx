@@ -18,6 +18,7 @@ import { SWRConfig } from "swr";
 
 import { api, fetcher } from "@/lib/api";
 import { clearSession, getEmail, useToken } from "@/lib/auth";
+import { CameraFeedProvider } from "@/lib/cameraFeed";
 import { LiveProvider, useLive } from "@/lib/live";
 import { ToastProvider, useToast } from "@/lib/toast";
 import type { Session } from "@/lib/types";
@@ -58,14 +59,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <SWRConfig value={{ fetcher, shouldRetryOnError: false, keepPreviousData: true }}>
       <LiveProvider key={token} token={token}>
         <ToastProvider>
-          <SessionNotices />
-          <div className="flex min-h-screen">
-            <Sidebar />
-            <div className="flex min-w-0 flex-1 flex-col">
-              <TopBar />
-              <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 md:px-8 md:py-8">{children}</main>
+          <CameraFeedProvider>
+            <SessionNotices />
+            <div className="flex min-h-screen">
+              <Sidebar />
+              <div className="flex min-w-0 flex-1 flex-col">
+                <TopBar />
+                <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 md:px-8 md:py-8">{children}</main>
+              </div>
             </div>
-          </div>
+          </CameraFeedProvider>
         </ToastProvider>
       </LiveProvider>
     </SWRConfig>
@@ -201,7 +204,7 @@ function TopBar() {
           {details && <span className="hidden truncate border-l border-hairline pl-2 text-ink-2 sm:inline">{details}</span>}
         </div>
         {s && (
-          <div className={cx(PILL, "hidden md:inline-flex")}>
+          <div className={cx(PILL, "max-md:hidden")}>
             <span className="relative flex size-2 shrink-0">
               <span className="absolute inline-flex size-full animate-ping rounded-full bg-good opacity-60 motion-reduce:hidden" />
               <span className="relative inline-flex size-2 rounded-full bg-good" />

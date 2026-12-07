@@ -60,9 +60,10 @@ def worker_headers(token: str = WORKER_TOKEN) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def hello(session_id=None) -> dict:
-    return {"type": "hello", "worker_id": "test-worker", "version": "0.5", "device": "cpu",
-            "session_id": str(session_id) if session_id else None}  # fmt: skip
+def hello(session_id=None, features=None) -> dict:
+    msg = {"type": "hello", "worker_id": "test-worker", "version": "0.5", "device": "cpu",
+           "session_id": str(session_id) if session_id else None}  # fmt: skip
+    return msg | ({"features": features} if features is not None else {})
 
 
 def iso(t: datetime) -> str:

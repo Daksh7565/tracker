@@ -69,6 +69,8 @@ exit
 
 Open https://office-activity-tracker.onrender.com and log in. Production starts empty, so add the cameras again on the Cameras page.
 
+To use the phone's own camera, add a **Phone camera** and press Start on the phone, with a worker connected (step 7). The phone asks to use its camera. Keep the page open with the screen on while it tracks. More is in the README's "Phone cameras" section.
+
 ## 7. Point a worker at Render
 
 **Laptop.** `worker\.env` stays as it is. The address is given on the command line:
@@ -82,9 +84,11 @@ cd "C:\Users\Dell\Desktop\Project\Computer vision\worker"
 
 ## The free plan's limits
 
-- **Data: 5 GB a month.** That is how much Render sends out each month. With no card on file, Render pauses the free services for the rest of the month when it runs out. Estimates from frame sizes measured on the Pexels clips:
-  - The live preview is about **0.75 GB an hour for each dashboard tab** that is logged in. Each tab gets the pictures whatever page it shows, including tabs in the background.
-  - **Close dashboard tabs you aren't watching.** On the laptop, use http://localhost:3000 with the laptop backend for local work. That doesn't use Render.
+- **Data: 5 GB a month.** That is how much Render sends out each month. With no card on file, Render pauses the free services for the rest of the month when it runs out. Estimates from pictures measured on the Pexels clips:
+  - **The live preview:** up to about **0.75 GB an hour for each dashboard showing the Live page**. Since step 7d, a dashboard on another page, in a background tab or with the screen off gets no preview pictures.
+  - **A phone camera:** about **1.9 GB an hour** more while it tracks, for its pictures from Render to the worker. Pictures from the phone to Render don't count, but on mobile data they use the phone's own data, about the same amount.
+  - So an hour of a phone camera, watched on the Live page, is about 2.4 GB: about 2 hours a month in all.
+  - **Local work doesn't use Render:** on the laptop, use http://localhost:3000 with the laptop backend.
 - **Sleep.** After 15 minutes with no traffic, the backend sleeps. A connected worker keeps it awake. After a sleep, the first visit or worker connection waits about a minute.
 - **No disk.** Nothing is kept on Render's own disk, and none is needed: everything is in Neon.
 - **One process.** The backend must run as a single process, because the live link (worker, browsers, running session) is kept in its memory. `python -m app.serve` starts one.
@@ -92,6 +96,7 @@ cd "C:\Users\Dell\Desktop\Project\Computer vision\worker"
 
 ## After it's set up
 
-- **Updating.** Each push to `master` redeploys only what changed: the backend for changes under `backend/`, and the dashboard for changes under `frontend/`.
+- **Updating.** Each push to `master` redeploys only what changed: the backend for changes under `backend/`, and the dashboard for changes under `frontend/`. The backend applies new database migrations when it starts. If a migration fails, the new backend doesn't start, and Render keeps the old one running.
+- **After an update with worker changes** (such as step 7d), restart the laptop worker, or run the Colab notebook again, so the worker has the new code. A worker older than 0.9.0 can't run phone cameras, and the dashboard says so.
 - **A redeploy during tracking.** The worker reconnects to the new backend, the same as when the laptop backend restarts. This is untested on Render.
 - **Local work is unchanged.** The laptop backend (`dev` branch, port 8765) and `npm run dev` (port 3000) work as before. Never start the laptop backend with the production `DATABASE_URL` while Render is running: both would pick up the same running session.

@@ -131,7 +131,7 @@ http://localhost:3000 opens the Home page, which explains how the tracker works 
 
 The dashboard talks to `http://127.0.0.1:8765` unless `NEXT_PUBLIC_API_URL` says otherwise. The backend's `FRONTEND_ORIGIN` must include the dashboard's address (`http://localhost:3000` here).
 
-`npm run build` writes the dashboard as a static site to `frontend\out\`, for Render later. The backend address is fixed at build time, so set it first: `$env:NEXT_PUBLIC_API_URL = "https://<your backend>"; npm run build`.
+`npm run build` writes the dashboard as a static site to `frontend\out\`, which is what Render serves. The backend address is fixed at build time, so set it first: `$env:NEXT_PUBLIC_API_URL = "https://<your backend>"; npm run build`.
 
 **End-to-end test** (Playwright, a real browser). It needs the backend, a worker and the dashboard already running, and an admin login.
 - It starts on the Home page and logs in from there.
@@ -153,7 +153,7 @@ The purge removes the test cameras, their time, and anyone seen only on them.
 
 ## Live cameras (plan step 7b)
 
-For testing, the worker can track a camera plugged into its own computer: the laptop webcam, a phone camera app such as Iriun, or OBS Virtual Camera. Colab has no camera, so this works only with the worker on the laptop.
+For testing, the worker can track a camera plugged into its own computer: the laptop webcam, a phone camera app such as Iriun, or OBS Virtual Camera. Colab has no camera, so this works only with the worker on the laptop. With the worker on Colab, use a phone camera instead (step 7d, below).
 
 After pulling this step, update once:
 
@@ -188,6 +188,36 @@ cd ..\backend; .venv\Scripts\python -m app.cli purge-camera --name "E2E Live" --
 cd frontend
 $env:E2E_WORKER_CMD = ".venv\Scripts\python.exe -m service --worker-id laptop"; $env:E2E_WORKER_CWD = "..\worker"
 npx playwright test camera-list                       # plus E2E_EMAIL and E2E_PASSWORD as above
+```
+
+## Phone cameras (plan step 7d)
+
+A phone's own camera can be tracked through the dashboard in its browser, with no app. The phone sends its pictures through the backend to the connected worker, on the laptop or on Colab. Phone browsers allow the camera only on `https://` sites, so on a phone this works on the Render site, not on http://localhost:3000. (A computer's browser allows it on `localhost` too.)
+
+After pulling this step, update once, then restart the backend and the worker:
+
+```powershell
+cd backend; .venv\Scripts\python -m alembic upgrade head; cd ..        # migration 0004 (Render runs it by itself)
+```
+
+The worker must be this version (0.9.0) or newer. An older one is still accepted, but Start on a phone camera says "The connected worker is too old for browser cameras". On Colab, run the notebook again so it pulls the new code.
+
+- **To add one:** on the Cameras page, click Add camera, choose **Phone camera**, name it, and pick the side it starts with: Back camera or Front camera.
+- **To start it:** press Start on the Live page **on the phone**. The phone asks to use its camera, then sends up to 10 pictures a second. The device that presses Start is the camera, so pressing it on the laptop makes the laptop's camera the source.
+- **While it runs:** keep that page open with the screen on. Other dashboard pages are fine. **Use front camera** / **Use back camera** switches sides without stopping. With no pictures for 10 s (page closed, phone locked), the session ends with "camera '…' stopped sending pictures (keep its page open, with the screen on)".
+- **A second device** that presses Start on the same camera takes over, and the first is told so.
+- **Data:** preview pictures now go only to a dashboard showing the Live page on screen. On Render's 5 GB a month, a phone camera uses about 1.9 GB per hour of tracking, plus about 0.5 GB an hour while a Live page shows it. See [docs/DEPLOY.md](docs/DEPLOY.md).
+
+**End-to-end test** (`frontend/e2e/phone-camera.spec.ts`). Chromium's fake camera plays a clip, at phone size, so no real camera is switched on.
+- **Setup:** the backend, a worker and the dashboard running, as for the step 7 test. The worker needs no camera.
+- **What it does:** it adds "E2E Phone", starts it, checks the preview, the People page (tracking goes on, no preview pictures come), the front camera and Stop. It then starts again and closes the page, and checks that the session ends after 10 s with the message above.
+
+```powershell
+worker\.venv\Scripts\python scripts\fake_camera.py      # first time only: writes outputs\phone-camera\fake-camera.mjpeg
+cd frontend
+$env:E2E_FAKE_CAMERA = (Resolve-Path ..\outputs\phone-camera\fake-camera.mjpeg).Path
+npx playwright test phone-camera                      # plus E2E_EMAIL and E2E_PASSWORD as above
+cd ..\backend; .venv\Scripts\python -m app.cli purge-camera --name "E2E Phone" --yes
 ```
 
 ## Deploy on Render (plan step 9)

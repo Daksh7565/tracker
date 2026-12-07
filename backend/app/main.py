@@ -57,4 +57,8 @@ def create_app(settings: Settings | None = None, create_tables: bool = False, wa
     async def live_ws(ws: WebSocket) -> None:
         await hub.run_browser(ws)
 
+    @app.websocket("/ws/camera")
+    async def camera_ws(ws: WebSocket) -> None:
+        await hub.run_camera(ws)
+
     return app

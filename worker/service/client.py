@@ -12,6 +12,8 @@ The pipeline thread hands messages over with the thread-safe methods below.
   (`videos`, `devices`) whenever they change, checked every 30 s, so the Cameras page can offer them.
 - Replaced by a newer worker (close code 4000): this one stops instead of reconnecting, or the two
   would keep knocking each other off.
+- A browser camera (a phone's camera, sent by its dashboard): the session asks for each picture with
+  `next_frame`, and the backend sends it as a binary frame, the session's 16-byte UUID then the JPEG.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import uuid
 from collections import deque
 
 from websockets.asyncio.client import connect
@@ -30,7 +33,8 @@ from .settings import Settings
 from .source import list_devices, list_videos
 
 log = logging.getLogger("client")
-VERSION = "0.8.0"
+VERSION = "0.9.0"
+FEATURES = ["browser"]  # what this worker can do beyond the basics; the backend checks before starting
 RETRY_SECONDS = 5.0  # a message the backend could not save yet ("retry") goes again after this
 SOURCE_SCAN_SECONDS = 30.0
 REPLACED = 4000  # the backend's close code: a newer worker connection took over
@@ -75,6 +79,10 @@ class WorkerClient:
     def finished(self, runner: SessionRunner) -> None:
         self._loop.call_soon_threadsafe(self._runner_done, runner)
 
+    def want_frame(self, session_id: str) -> None:
+        """A browser camera is ready for its next picture (dropped while offline: the source asks again)."""
+        self._loop.call_soon_threadsafe(self._live, {"type": "next_frame", "session_id": session_id})
+
     # -- loop side -----------------------------------------------------------------------------------------
 
     def _add(self, msg: dict, stored: bool, on_sent) -> None:
@@ -103,7 +111,7 @@ class WorkerClient:
     def _hello(self) -> dict:
         return {"type": "hello", "worker_id": self.settings.worker_id, "version": VERSION,
                 "device": self.models.device, "session_id": self.session_id, "videos": self.videos,
-                "devices": self.devices}  # fmt: skip
+                "devices": self.devices, "features": FEATURES}  # fmt: skip
 
     async def _scan_videos(self) -> bool:
         """Look at VIDEO_DIR again (in a thread: on Colab it is Google Drive). True if the list changed."""
@@ -192,6 +200,7 @@ class WorkerClient:
         try:
             async for raw in ws:
                 if isinstance(raw, bytes):
+                    self._picture(raw)
                     continue
                 m = json.loads(raw)
                 kind = m.get("type")
@@ -222,6 +231,12 @@ class WorkerClient:
             self.preview = None
             for t in tasks:
                 t.cancel()
+
+    def _picture(self, raw: bytes) -> None:
+        """A browser camera's picture: passed on if it is for the session running now."""
+        r = self.runner
+        if r is not None and len(raw) > 16 and str(uuid.UUID(bytes=raw[:16])) == r.session_id:
+            r.feed(raw[16:])
 
     def _retry(self, msg_id: str | None) -> None:
         self.outbox.nack(msg_id, retry=True)

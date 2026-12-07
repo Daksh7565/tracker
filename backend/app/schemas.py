@@ -1,6 +1,7 @@
 """Request and response shapes: the REST API, and the messages on the worker WebSocket.
 
-Worker protocol (JSON text frames; binary frames are JPEG preview images):
+Worker protocol (JSON text frames; binary frames are JPEG pictures: the worker's previews to the backend,
+and a browser camera's pictures to the worker, each after the session's 16-byte UUID):
 - Messages that must be stored (person_*, segment_*) carry a `msg_id`, unique per message.
   The backend answers {"type": "ack", "msg_ids": [...]} once it is saved, or
   {"type": "nack", "msg_id": ..., "error": ...} if it can never be saved (the worker should drop it).
@@ -14,7 +15,14 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 State = Literal["working", "phone", "idle", "away"]
 
@@ -38,7 +46,16 @@ class UserOut(BaseModel):
     email: str
 
 
-SourceType = Literal["file", "rtsp", "device"]  # device: a camera on the worker's computer, by its name
+# device: a camera on the worker's computer, by its name.
+# browser: the camera of the phone or computer whose dashboard presses Start; source_uri is the side it
+# starts with, "back" or "front".
+SourceType = Literal["file", "rtsp", "device", "browser"]
+BROWSER_SIDES = ("back", "front")
+
+
+def _check_source(source_type: str | None, source_uri: str | None) -> None:
+    if source_type == "browser" and source_uri is not None and source_uri not in BROWSER_SIDES:
+        raise ValueError("a browser camera's source_uri must be back or front")
 
 
 CameraName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
@@ -49,12 +66,22 @@ class CameraIn(BaseModel):
     source_type: SourceType = "file"
     source_uri: str = Field(min_length=1, max_length=2000)
 
+    @model_validator(mode="after")
+    def _source(self) -> CameraIn:
+        _check_source(self.source_type, self.source_uri)
+        return self
+
 
 class CameraPatch(BaseModel):
     name: CameraName | None = None
     source_type: SourceType | None = None
     source_uri: str | None = Field(None, min_length=1, max_length=2000)
     is_active: bool | None = None
+
+    @model_validator(mode="after")
+    def _source(self) -> CameraPatch:
+        _check_source(self.source_type, self.source_uri)
+        return self
 
 
 class CameraOut(BaseModel):
@@ -200,6 +227,7 @@ class Hello(_Msg):
     session_id: uuid.UUID | None = None  # the session it is still running, after a reconnect
     videos: VideoList = []  # video files in its VIDEO_DIR, offered on the Cameras page
     devices: DeviceList = []  # cameras plugged into its computer, by name, offered on the Cameras page
+    features: Annotated[list[Annotated[str, Field(max_length=50)]], Field(max_length=20)] = []  # e.g. "browser"
 
 
 class Videos(_Msg):
@@ -221,6 +249,14 @@ class Heartbeat(_Msg):
     session_id: uuid.UUID | None = None
     fps: float | None = None
     queue: int | None = None
+
+
+class NextFrame(_Msg):
+    """The worker is ready for the next picture from a browser camera. It comes as a binary frame:
+    the session's 16-byte UUID, then the JPEG."""
+
+    type: Literal["next_frame"]
+    session_id: uuid.UUID
 
 
 class Started(_Msg):
@@ -275,6 +311,7 @@ class LiveState(_Msg):
 
 
 WorkerMsg = Annotated[
-    Hello | Videos | Devices | Heartbeat | Started | VideoEnded | WorkerError | PersonMsg | SegmentMsg | LiveState,
+    Hello | Videos | Devices | Heartbeat | NextFrame | Started | VideoEnded | WorkerError | PersonMsg | SegmentMsg
+    | LiveState,
     Field(discriminator="type"),
 ]

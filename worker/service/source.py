@@ -111,6 +111,77 @@ def hide_password(uri: str) -> str:
     return re.sub(r"//[^/@]*@", "//", uri)
 
 
+class BrowserSource:
+    """A browser camera: JPEG pictures a dashboard sends through the backend, newest only.
+
+    It asks for the next picture (`request`) as the pipeline takes one, so the next is on its way while
+    this one is processed, and the backend never sends more than the pipeline uses. It asks again after
+    `ask_again` seconds with nothing, in case a request was lost (a reconnect). No picture for
+    `stall_seconds` ends the source with an error. Times are seconds since the start, from the clock,
+    taken when each picture arrives.
+    """
+
+    live = True
+    duration = None
+
+    def __init__(self, label: str, request: Callable[[], None], stall_seconds: float = 10.0,
+                 ask_again: float = 1.0) -> None:  # fmt: skip
+        self.label, self._request = label, request
+        self.stall_seconds, self.ask_again = stall_seconds, ask_again
+        self._cond = threading.Condition()
+        self._latest: tuple[float, bytes] | None = None
+        self._stop = False
+        self.ended = False
+        self.error: str | None = None
+        self.frames_read = 0
+        self._t0 = self._last = self._asked = time.monotonic()
+
+    def start(self) -> None:
+        self._t0 = self._last = self._asked = time.monotonic()
+        self._request()
+
+    def push(self, jpeg: bytes) -> None:
+        """A picture from the backend (called from the connection's thread)."""
+        with self._cond:
+            if not self._stop:
+                self._last = time.monotonic()
+                self._latest = (self._last - self._t0, jpeg)
+                self._cond.notify_all()
+
+    def stop(self) -> None:
+        with self._cond:
+            self._stop = True
+            self._cond.notify_all()
+
+    def read(self, timeout: float = 1.0) -> tuple[float, np.ndarray] | None:
+        """The newest picture not handed out yet, decoded; None on timeout, a broken picture, or the end."""
+        end = time.monotonic() + timeout
+        with self._cond:
+            while self._latest is None and not (self._stop or self.ended):
+                now = time.monotonic()
+                if now - self._last > self.stall_seconds:
+                    self.error = f"{self.label} stopped sending pictures (keep its page open, with the screen on)"
+                    self.ended = True
+                    self._cond.notify_all()
+                    return None
+                if now - self._asked >= self.ask_again:
+                    self._asked = now
+                    self._request()
+                if now >= end:
+                    return None
+                self._cond.wait(min(end - now, self.ask_again))
+            if self._latest is None:
+                return None
+            (t, jpeg), self._latest = self._latest, None
+            self._asked = time.monotonic()
+            self._request()  # the next one travels while this one is processed
+        frame = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+        if frame is None:
+            return None
+        self.frames_read += 1
+        return t, frame
+
+
 class RealtimeSource:
     def __init__(self, uri: str, process_fps: float, live: bool = False, loop: bool = False,
                  opener: Callable[[], cv2.VideoCapture] | None = None, label: str | None = None,
