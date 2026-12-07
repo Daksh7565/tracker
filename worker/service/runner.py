@@ -11,6 +11,7 @@ import logging
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -59,6 +60,53 @@ def load_models(cfg: dict, settings: Settings) -> Models:
                            weights / fc.get("recognizer", "face_recognition_sface_2021dec.onnx"),
                            FaceParams.from_dict(fc))  # fmt: skip
     return Models(pose, detect, faces, runtime, size)
+
+
+class SpeedStats:
+    """Where each picture's time goes, written to the worker's log every `every` seconds of a session.
+
+    "waiting for a picture" is the time between finishing one picture and getting the next (for a phone
+    camera this includes the trip through the backend). Objects and preview don't run on every picture,
+    so their times are averaged over the pictures they ran on.
+    """
+
+    STEPS = ("wait", "body", "objects", "faces", "tracking", "preview")
+
+    def __init__(self, every: float = 30.0, now: float | None = None) -> None:
+        self.every = every
+        self._reset(time.monotonic() if now is None else now)
+
+    def _reset(self, now: float) -> None:
+        self.since, self.n, self.n_objects, self.n_preview = now, 0, 0, 0
+        self.total = dict.fromkeys(self.STEPS, 0.0)
+
+    def add(self, wait_ms: float, ms: dict[str, float], ran_objects: bool, preview_ms: float | None) -> None:
+        self.n += 1
+        self.total["wait"] += wait_ms
+        for k in ("body", "faces", "tracking"):
+            self.total[k] += ms.get(k, 0.0)
+        if ran_objects:
+            self.n_objects += 1
+            self.total["objects"] += ms.get("objects", 0.0)
+        if preview_ms is not None:
+            self.n_preview += 1
+            self.total["preview"] += preview_ms
+
+    def line(self, now: float, extra: Callable[[], str] | None = None) -> str | None:
+        """The stats line once `every` seconds have passed, then counting starts again; else None."""
+        span = now - self.since
+        if span < self.every or self.n == 0:
+            return None
+        t, n = self.total, self.n
+        text = (f"speed: {n / span:.1f} pictures/s | ms per picture: body {t['body'] / n:.0f}, "
+                f"objects {t['objects'] / max(self.n_objects, 1):.0f} (ran on {self.n_objects} of {n}), "
+                f"faces {t['faces'] / n:.0f}, tracking {t['tracking'] / n:.0f}, "
+                f"preview {t['preview'] / max(self.n_preview, 1):.0f} (ran on {self.n_preview}), "
+                f"waiting for a picture {t['wait'] / n:.0f}")  # fmt: skip
+        if extra is not None:
+            text += f" | {extra()}"
+        self._reset(now)
+        return text
 
 
 class SessionRunner(threading.Thread):
@@ -132,6 +180,8 @@ class SessionRunner(threading.Thread):
 
         t_last, last_live, last_preview = 0.0, float("-inf"), float("-inf")
         last_item, stalled = time.monotonic(), None
+        stats, waiting_since = SpeedStats(), time.perf_counter()
+        source_stats = getattr(source, "stats_text", None)  # a phone camera's pictures
         try:
             while not self._stop_requested.is_set():
                 item = source.read(timeout=1.0)
@@ -144,6 +194,7 @@ class SessionRunner(threading.Thread):
                         break
                     continue
                 last_item = time.monotonic()
+                wait_ms = 1000 * (time.perf_counter() - waiting_since)
                 t, frame = item
                 r = pipe.process(t, frame)
                 t_last = t
@@ -158,12 +209,20 @@ class SessionRunner(threading.Thread):
                 if now - last_live >= 1.0:
                     last_live = now
                     self.sink.live(self._live_state(t, r.people, mapper, identity))
+                preview_ms = None
                 if now - last_preview >= self.preview_every:
                     last_preview = now
+                    p0 = time.perf_counter()
                     small = draw_preview(frame, r.people, self.preview_width)
                     ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 70])
+                    preview_ms = 1000 * (time.perf_counter() - p0)
                     if ok:
                         self.sink.frame(buf.tobytes())
+                stats.add(wait_ms, r.ms, r.ran_detect, preview_ms)
+                line = stats.line(now, source_stats)
+                if line:
+                    log.info("session %s: %s", self.session_id[:8], line)
+                waiting_since = time.perf_counter()
         finally:
             source.stop()
 

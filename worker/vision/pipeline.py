@@ -12,6 +12,7 @@ later moves or scores well, its held-back time is released; if it leaves first, 
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -46,6 +47,7 @@ class FrameResult:
     ran_detect: bool
     changes: list[tuple[int, str, float]] = field(default_factory=list)  # (track, new state, from time)
     identified: list = field(default_factory=list)  # face decisions made this frame
+    ms: dict[str, float] = field(default_factory=dict)  # time spent per step: objects, body, faces, tracking
 
 
 @dataclass
@@ -94,11 +96,15 @@ class Pipeline:
         self._last_t = t
         ran_detect = self._frames % self.detect_every == 0
         self._frames += 1
+        c0 = time.perf_counter()
         if ran_detect:
             fresh = self.detect(frame)
             self.memory.update(fresh, t)
             self._objects = self.memory.merged_with(fresh)  # this frame's phones + remembered desk objects
+        c1 = time.perf_counter()
         people = self.pose(frame)
+        c2 = time.perf_counter()
+        faces_s = 0.0
         on_screen = people_on_screens(people, self._objects, self.screen_classes, self.screen_min_inside)
         kept, screen_people = people.select(~on_screen), people.select(on_screen)
         result = self.tracker.update(kept, t)
@@ -129,7 +135,9 @@ class Pipeline:
                 self._record(tid, status, p.smoother.state, switched, changes)
             if self.identity is not None and visible and status != "ghost":
                 box = tr.det_box if tr.det_box is not None else tr.box
+                f0 = time.perf_counter()
                 d = self.identity.observe(tid, t, tr.first_seen, frame, tr.keypoints, box, status == "person")
+                faces_s += time.perf_counter() - f0
                 if d is not None:
                     identified.append(d)
             person = self.identity.label(tid) if self.identity is not None else None
@@ -147,7 +155,10 @@ class Pipeline:
                     identified.append(d)
             self.verifier.forget(tid)
 
-        return FrameResult(t, views, self._objects, screen_people, ran_detect, changes, identified)
+        c3 = time.perf_counter()
+        ms = {"objects": 1000 * (c1 - c0), "body": 1000 * (c2 - c1), "faces": 1000 * faces_s,
+              "tracking": 1000 * (c3 - c2 - faces_s)}  # fmt: skip
+        return FrameResult(t, views, self._objects, screen_people, ran_detect, changes, identified, ms)
 
     def finish(self, t: float):
         """End of video / camera off: close every open segment at t (after that: not monitored)."""

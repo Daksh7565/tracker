@@ -28,7 +28,7 @@ The worker always connects *out* to the backend, so it can run anywhere (your co
 | Git | any recent | |
 | Python | **3.13** | From python.org. On Windows, keep "py launcher" ticked in the installer. Colab uses 3.12, and the code works with both |
 | Node.js | **20.9 or newer** | Next.js 16 needs it. Tested with 24 |
-| Disk | about 3 GB | Python packages (PyTorch alone is about 1 GB), models, sample videos, `node_modules` |
+| Disk | about 2.5 GB | Measured on a fresh setup: worker environment 1.5 GB (mostly PyTorch, for the model export), dashboard packages 0.5 GB, models 0.15 GB, backend 0.08 GB. Plus the sample videos and pip's download cache |
 
 No GPU is needed:
 - **Intel laptop:** the worker uses the built-in Intel GPU through OpenVINO, and falls back to the CPU.
@@ -336,7 +336,24 @@ On 2026-12-07, every step from section 3 to section 6 was followed on a fresh cl
 - the worker with the `s` models;
 - a 20 s session on a sample clip, started through the API.
 
-Details: (filled in from the check)
+All of it passed:
+
+| Step | Result | Time |
+|---|---|---|
+| Clone (commit 86354cd) | ok | 2 s |
+| Backend: environment and install | ok | 2 min 20 s |
+| Backend: tables on SQLite, admin login, tests | ok, all tests pass | 31 s |
+| Worker: environment and install, `pip install -e worker` | ok | 3 min 35 s |
+| Model export: Ultralytics and PyTorch install | ok | 6 min 40 s |
+| Model export: `export_models.py --sizes s` | ok | 43 s |
+| Face models | ok | 28 s |
+| One sample video from Pexels (5.3) | ok | 18 s |
+| Worker tests | ok, all pass | 30 s |
+| Backend running, worker connected | ok: Intel GPU (`ov-gpu`), `yolo11s`, the video listed | |
+| A 20 s session through the API: add camera, start, stop | ok: 9.4 frames a second; ended as "stopped"; 2 people recorded with their working time | 20 s |
+| Dashboard: `npm ci`, `npm run build`, `npm run lint` | ok | 2 min 6 s, 41 s, 35 s |
+
+**Found while checking:** on this laptop, `py` wasn't on the PATH of the shell used, though Python 3.13 was installed. That's why section 2 gives the full-path fallback.
 
 Not checked:
 - clicking through the dashboard by hand on that clone (the build and lint were checked);

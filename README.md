@@ -101,6 +101,13 @@ cd backend; .venv\Scripts\python -m app.cli purge-camera --name "Fake camera (te
 cd worker; .venv\Scripts\python -m service                # Ctrl+C to stop
 ```
 
+While a camera runs, the worker logs a stats line every 30 s:
+- pictures a second;
+- the milliseconds per picture of each step: body model, object model, faces, tracking, preview, and waiting for the next picture;
+- for a phone camera, how many pictures arrived and how long each took after the worker asked.
+
+The Colab notebook explains how to read it.
+
 Control it from the dashboard (below), or from the command line with `scripts\control.py`. It asks for the admin email and password once and keeps the login for 12 hours in `outputs\`. A camera's video path is looked up in the worker's `VIDEO_DIR` (default `samples\`) unless it is absolute.
 
 ```powershell
@@ -113,7 +120,12 @@ backend\.venv\Scripts\python scripts\control.py stop
 
 Add `--url https://<your backend>` to control a backend that isn't on this laptop.
 
-**On Colab:** open `notebooks/colab_worker.ipynb` in Colab. It clones this repo, so push first. Put the videos in a Drive folder, add `WORKER_TOKEN` in Colab Secrets, fill in the backend's public address, and run all. The notebook explains each step.
+**On Colab:** open `notebooks/colab_worker.ipynb` in Colab. It clones this repo, so push first.
+- **Settings:** add `WORKER_TOKEN` in Colab Secrets (the same value as on Render), and run all. The backend address is set to the Render backend.
+- **First cells:** it wakes Render, then measures Colab's round trip to it.
+- **Videos:** for video-file cameras, put the videos in a Drive folder. Phone cameras need none.
+
+The notebook explains each step.
 
 With the backend on Render, put its address in `BACKEND_URL`: see [docs/DEPLOY.md](docs/DEPLOY.md). With the backend on the laptop, Colab can't reach `127.0.0.1`. Give the local backend a temporary public address with a free [Cloudflare quick tunnel](https://github.com/cloudflare/cloudflared/releases) (`cloudflared-windows-amd64.exe`), and use the `https://….trycloudflare.com` address it prints. The address changes each time the tunnel restarts.
 

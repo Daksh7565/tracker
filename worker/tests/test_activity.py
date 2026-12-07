@@ -232,7 +232,8 @@ def test_pipeline_working_then_away_and_ghost_ignored():
     t = 0.0
     for i in range(len(pose_frames)):
         t = i / 10
-        pipe.process(t, None)
+        r = pipe.process(t, None)
+        assert set(r.ms) == {"objects", "body", "faces", "tracking"} and min(r.ms.values()) >= 0  # for the stats line
     segs = pipe.finish(t)
     by_track = {}
     for s in segs:

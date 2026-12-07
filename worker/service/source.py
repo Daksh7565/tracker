@@ -135,6 +135,8 @@ class BrowserSource:
         self.error: str | None = None
         self.frames_read = 0
         self._t0 = self._last = self._asked = time.monotonic()
+        self._received = self._replaced = 0  # for the stats line, since it was last written
+        self._arrive_s: list[float] = []  # seconds from asking to the picture's arrival
 
     def start(self) -> None:
         self._t0 = self._last = self._asked = time.monotonic()
@@ -145,8 +147,22 @@ class BrowserSource:
         with self._cond:
             if not self._stop:
                 self._last = time.monotonic()
+                self._received += 1
+                self._replaced += self._latest is not None
+                self._arrive_s.append(self._last - self._asked)
                 self._latest = (self._last - self._t0, jpeg)
                 self._cond.notify_all()
+
+    def stats_text(self) -> str:
+        """Pictures since the last call, for the worker's stats line; then starts counting again."""
+        with self._cond:
+            got, replaced, arrive = self._received, self._replaced, sorted(self._arrive_s)
+            self._received = self._replaced = 0
+            self._arrive_s = []
+        text = f"phone pictures: {got} received, {replaced} replaced by a newer one before use"
+        if arrive:
+            text += f", each arriving {1000 * arrive[len(arrive) // 2]:.0f} ms after it was asked for (median)"
+        return text
 
     def stop(self) -> None:
         with self._cond:

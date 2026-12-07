@@ -80,7 +80,7 @@ cd "C:\Users\Dell\Desktop\Project\Computer vision\worker"
 .venv\Scripts\python -m service --backend-url https://office-activity-tracker-api.onrender.com
 ```
 
-**Colab.** Put `https://office-activity-tracker-api.onrender.com` in the notebook's `BACKEND_URL` field, then Run all. No tunnel is needed.
+**Colab.** The notebook's `BACKEND_URL` is already `https://office-activity-tracker-api.onrender.com`, so Run all. No tunnel is needed. It wakes the backend first, and prints Colab's round trip to it.
 
 ## The free plan's limits
 

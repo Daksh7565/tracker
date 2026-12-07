@@ -33,7 +33,7 @@ from .settings import Settings
 from .source import list_devices, list_videos
 
 log = logging.getLogger("client")
-VERSION = "0.9.0"
+VERSION = "0.9.1"
 FEATURES = ["browser"]  # what this worker can do beyond the basics; the backend checks before starting
 RETRY_SECONDS = 5.0  # a message the backend could not save yet ("retry") goes again after this
 SOURCE_SCAN_SECONDS = 30.0

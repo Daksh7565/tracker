@@ -13,6 +13,7 @@ import pytest
 
 from service.mapper import SegmentMapper, decode_vector, encode_vector, gallery_from_backend, person_message
 from service.outbox import Outbox
+from service.runner import SpeedStats
 from service.source import BrowserSource, RealtimeSource, hide_password, list_videos, resolve_uri
 from vision.draw import draw_preview
 from vision.faces import Gallery
@@ -375,6 +376,31 @@ def test_browser_source_that_stops_ends_with_an_error():
         assert src.read(timeout=0.1) is None
     assert src.ended
     assert src.error == "camera 'Phone' stopped sending pictures (keep its page open, with the screen on)"
+
+
+def test_browser_source_counts_its_pictures_for_the_stats_line():
+    src = BrowserSource("camera 'Phone'", lambda: None)
+    src.start()
+    for v in (10, 20):  # the second arrives before the first is used
+        src.push(jpeg_of(v))
+    assert src.read(timeout=1) is not None
+    text = src.stats_text()
+    assert text.startswith("phone pictures: 2 received, 1 replaced by a newer one before use, each arriving ")
+    assert text.endswith(" ms after it was asked for (median)")
+    assert src.stats_text() == "phone pictures: 0 received, 0 replaced by a newer one before use"  # counts again
+
+
+def test_speed_stats_line_every_30_seconds():
+    stats = SpeedStats(every=30, now=0.0)
+    for i in range(60):  # 60 pictures; objects on every 2nd, a preview on every 3rd
+        stats.add(50.0, {"body": 40.0, "objects": 30.0, "faces": 2.0, "tracking": 1.0}, i % 2 == 0,
+                  6.0 if i % 3 == 0 else None)  # fmt: skip
+    assert stats.line(29.9) is None
+    assert stats.line(30.0, lambda: "phone pictures: 60 received") == (
+        "speed: 2.0 pictures/s | ms per picture: body 40, objects 30 (ran on 30 of 60), faces 2, tracking 1, "
+        "preview 6 (ran on 20), waiting for a picture 50 | phone pictures: 60 received"
+    )
+    assert stats.n == 0 and stats.line(100.0) is None  # counting starts again; nothing to say without pictures
 
 
 def test_preview_fits_the_longer_side_and_never_enlarges():
