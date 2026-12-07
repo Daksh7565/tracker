@@ -233,7 +233,7 @@ Writes are **idempotent**: the worker gives each segment its own ID, so a segmen
 | Direction | Message | Contents |
 |---|---|---|
 | worker → backend | `hello` | Must be the first message. Worker id, version, device (GPU or CPU), the session it is still running after a reconnect (if any), the video files in its `VIDEO_DIR`, and the names of the cameras on its computer |
-| worker → backend | `videos` / `devices` | The video file list or the camera list again, whenever it changes (checked every 30 s). The backend passes both to browsers in `status`, for the Cameras page's menus |
+| worker → backend | `videos` / `devices` | The video file list or the camera list again, whenever it changes (checked every 30 s). The backend passes both to browsers in `status`, for the Cameras page's menus. It also keeps the latest non-empty camera list in memory after its worker disconnects, and sends it as `last_devices` while no worker is connected. A worker with no camera (Colab) doesn't replace it; a backend restart forgets it |
 | worker → backend | `heartbeat` | every 5 s: session id, fps, queue size |
 | worker → backend | `started` / `video_ended` / `error` | session id; `started` gives the worker's clock at video time 0 |
 | worker → backend | `person_created` / `person_updated` | person id, label, thumbnail, all of their current fingerprints (base64 of 128 float32) |
@@ -267,7 +267,7 @@ Person and segment messages are saved by **one saver queue** in the backend: in 
 | People | A card per person: face thumbnail, label, current state, the day's working / phone / idle / away time, active % |
 | Person detail | The day as coloured timeline bars per state; daily totals for the last 7 or 30 days |
 | Overview | The day's totals for everyone as five tiles (active %, then each state), each with its last-7-days trend line; the active % tile also shows the change against the earlier days' average. Below, people ranked by active % |
-| Cameras | Add or edit a camera: its name and source. A video file or a live camera on the worker's computer is picked from the lists the worker reports, or typed; an RTSP address is typed. Names must be unique (any case) |
+| Cameras | Add or edit a camera: its name and source. A video file or a live camera on the worker's computer is picked from the lists the worker reports, or typed; an RTSP address is typed. A new live camera takes the camera's own name until one is typed. With no worker connected, the camera menu offers the cameras the last worker reported, and says which worker and when. Names must be unique (any case) |
 | Alerts | "Coming soon" |
 | AI summaries | "Coming soon" |
 

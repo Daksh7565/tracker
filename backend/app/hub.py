@@ -32,7 +32,7 @@ from starlette.concurrency import run_in_threadpool
 from . import store
 from .config import Settings
 from .models import User, utcnow
-from .schemas import SessionOut, StatusOut, WorkerMsg, WorkerOut
+from .schemas import KnownCameras, SessionOut, StatusOut, WorkerMsg, WorkerOut
 from .security import read_token, same_secret
 
 log = logging.getLogger("hub")
@@ -103,6 +103,9 @@ class Hub:
         self.worker_connected_at: datetime | None = None
         self.worker_last_heartbeat: datetime | None = None
         self.worker_stats: dict = {}
+        # The latest non-empty camera list any worker reported, so the Cameras page can still offer it
+        # while no worker is connected. A worker without cameras (Colab) doesn't replace it.
+        self.last_devices: KnownCameras | None = None
         self.browsers: set[_Browser] = set()
         self.control = asyncio.Lock()
         self._send_lock = asyncio.Lock()
@@ -166,7 +169,12 @@ class Hub:
         else:
             worker = WorkerOut(connected=True, **self.worker_info, connected_at=self.worker_connected_at,
                                last_heartbeat_at=self.worker_last_heartbeat, **self.worker_stats)  # fmt: skip
-        return StatusOut(worker=worker, session=session)
+        return StatusOut(worker=worker, session=session, last_devices=self.last_devices if self.worker is None else None)
+
+    def _remember_devices(self) -> None:
+        wid, devices = self.worker_info.get("worker_id"), self.worker_info.get("devices") or []
+        if wid and devices:
+            self.last_devices = KnownCameras(worker_id=wid, devices=list(devices), at=utcnow())
 
     def broadcast_text(self, text: str) -> None:
         for b in list(self.browsers):
@@ -271,6 +279,7 @@ class Hub:
 
         old, self.worker = self.worker, ws
         self.worker_info = _info(hello)
+        self._remember_devices()
         self.worker_connected_at, self.worker_last_heartbeat, self.worker_stats = utcnow(), None, {}
         if old is not None:
             with contextlib.suppress(Exception):
@@ -293,6 +302,7 @@ class Hub:
             pass
         finally:
             if self.worker is ws:
+                self._remember_devices()  # its cameras were there until now
                 self.worker = None
                 log.info("worker disconnected")
                 self.broadcast_status()
@@ -325,10 +335,12 @@ class Hub:
 
         if m.type == "hello":
             self.worker_info = _info(m)
+            self._remember_devices()
             await self._on_hello(ws, m)
         elif m.type in ("videos", "devices"):
             if self.worker is ws:
                 self.worker_info[m.type] = getattr(m, m.type)
+                self._remember_devices()
                 self.broadcast_status()
         elif m.type == "live_state":
             if self.active is not None and m.session_id == self.active.id:

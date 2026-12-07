@@ -77,7 +77,7 @@ cd backend
 .venv\Scripts\python -m alembic upgrade head                        # create or update the tables
 .venv\Scripts\python -m app.cli create-admin --email you@example.com  # asks for a password (12+ characters)
 .venv\Scripts\python -m uvicorn app.main:create_app --factory --port 8765 --reload
-.venv\Scripts\python -m pytest                                      # 40 tests, on a throwaway SQLite file
+.venv\Scripts\python -m pytest                                      # 41 tests, on a throwaway SQLite file
 ```
 
 The API docs are at http://127.0.0.1:8765/docs while it runs. Port 8765 is used because 8000 and 8001 are taken on this laptop.
@@ -163,7 +163,9 @@ worker\.venv\Scripts\python -m pip install -r worker\requirements.txt  # adds cv
 ```
 
 Then restart the backend and the worker. The worker's log lists the cameras it found:
-- **To add one:** on the Cameras page, click Add camera, then choose **Live camera** and pick it from the menu.
+- **Which worker:** the camera list comes from the worker on the laptop. Colab has no camera, so it lists none.
+- **To add one:** on the Cameras page, click Add camera, then choose **Live camera** and pick it from the menu. The Name fills in with the camera's own name; type over it if you like.
+- **With the worker stopped:** the menu still offers the cameras the laptop worker last reported, and says when. Start the worker before starting the camera. The backend forgets the list when it restarts, until a worker connects again.
 - **For OBS:** set up a scene in OBS, then click **Start Virtual Camera** (bottom right) before starting the camera in the dashboard.
 
 If a camera sends no pictures, or the same picture, for 10 s, the session ends with "camera '…' stopped sending pictures". The Live page says so, and which worker ran it.
@@ -178,6 +180,14 @@ cd frontend
 $env:E2E_DEVICE = "OBS Virtual Camera"; $env:E2E_DEVICE_STOP = "C:\Windows\System32\taskkill.exe /IM obs32.exe /F"   # obs64.exe on 64-bit OBS
 npx playwright test live-camera                       # plus E2E_EMAIL and E2E_PASSWORD as above
 cd ..\backend; .venv\Scripts\python -m app.cli purge-camera --name "E2E Live" --yes
+```
+
+**Camera menu test** (`frontend/e2e/camera-list.spec.ts`). Run it with the backend up and **no worker running**. It starts the laptop worker and stops it again, and saves nothing.
+
+```powershell
+cd frontend
+$env:E2E_WORKER_CMD = ".venv\Scripts\python.exe -m service --worker-id laptop"; $env:E2E_WORKER_CWD = "..\worker"
+npx playwright test camera-list                       # plus E2E_EMAIL and E2E_PASSWORD as above
 ```
 
 Results of each step are in `docs/results/`.

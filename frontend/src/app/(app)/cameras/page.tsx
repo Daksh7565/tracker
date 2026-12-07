@@ -9,7 +9,8 @@ import { api } from "@/lib/api";
 import { KINDS, kindOf } from "@/lib/cameraKinds";
 import { useLive } from "@/lib/live";
 import { useToast } from "@/lib/toast";
-import type { Camera, SourceType } from "@/lib/types";
+import { browserTz, dayIn, fmtDay, fmtTime } from "@/lib/format";
+import type { Camera, KnownCameras, SourceType } from "@/lib/types";
 
 const OTHER = "__other__";
 const INPUT =
@@ -20,7 +21,8 @@ export default function CamerasPage() {
   const { status } = useLive();
   const on = !!status?.worker.connected;
   const videos = on ? status.worker.videos : null; // null: unknown (no worker)
-  const devices = on ? (status.worker.devices ?? []) : null;
+  const devices = on ? (status.worker.devices ?? []) : null; // the connected worker's cameras
+  const remembered = on ? null : (status?.last_devices ?? null); // no worker: the cameras one last reported
   const [editing, setEditing] = useState<Camera | "new" | null>(null);
   const [rowError, setRowError] = useState<unknown>(null);
   const toast = useToast();
@@ -57,6 +59,7 @@ export default function CamerasPage() {
           taken={(cameras ?? []).filter((c) => editing === "new" || c.id !== editing.id).map((c) => c.name.toLowerCase())}
           videos={videos}
           devices={devices}
+          remembered={remembered}
           onDone={async (saved) => {
             setEditing(null);
             if (saved) {
@@ -187,26 +190,57 @@ function firstPick(options: string[], current: string | undefined): Pick {
 
 const pickValue = (p: Pick) => (p.choice !== OTHER ? p.choice : p.typed.trim());
 
+/**
+ * A pick that follows the worker's list while the form is open. When a list arrives (the worker connects)
+ * and nothing is chosen or typed yet, its first item is chosen. A chosen item that leaves the list is kept
+ * as typed text, so what was picked stays visible and is what gets saved.
+ */
+function usePick(options: string[] | null, current: string | undefined) {
+  const [pick, setPick] = useState(() => firstPick(options ?? [], current));
+  const key = (options ?? []).join("\n");
+  const [seen, setSeen] = useState(key);
+  if (key !== seen) {
+    // Adjusting state to new props during render, as React recommends over an effect.
+    setSeen(key);
+    const list = options ?? [];
+    if (pick.choice === OTHER && !pick.typed && list.length) setPick({ choice: list[0], typed: "" });
+    else if (pick.choice !== OTHER && !list.includes(pick.choice)) setPick({ choice: OTHER, typed: pick.choice });
+  }
+  return [pick, setPick] as const;
+}
+
+/** "Sat, Dec 5 at 15:02", in the browser's timezone. */
+function whenSeen(iso: string): string {
+  const tz = browserTz();
+  return `${fmtDay(dayIn(tz, Date.parse(iso)), { year: undefined })} at ${fmtTime(iso, tz)}`;
+}
+
 function CameraForm({
   camera,
   taken,
   videos,
   devices,
+  remembered,
   onDone,
 }: {
   camera: Camera | null;
   taken: string[]; // the other cameras' names, lower case
   videos: string[] | null;
-  devices: string[] | null;
+  devices: string[] | null; // null: no worker connected
+  remembered: KnownCameras | null; // with no worker: the cameras one last reported
   onDone: (saved: string | null) => void; // the name saved, or null if cancelled
 }) {
-  const [name, setName] = useState(camera?.name ?? "");
-  const clash = taken.includes(name.trim().toLowerCase());
   const [kind, setKind] = useState<SourceType>(camera?.source_type ?? "file");
   const current = (k: SourceType) => (camera?.source_type === k ? camera.source_uri : undefined);
-  const [file, setFile] = useState(() => firstPick(videos ?? [], current("file")));
-  const [device, setDevice] = useState(() => firstPick(devices ?? [], current("device")));
+  const cameraList = devices ?? remembered?.devices ?? null;
+  const [file, setFile] = usePick(videos, current("file"));
+  const [device, setDevice] = usePick(cameraList, current("device"));
   const [rtsp, setRtsp] = useState(current("rtsp") ?? "");
+  // A new live camera takes the camera's own name until a name is typed. An existing camera keeps its name.
+  const [typedName, setTypedName] = useState<string | null>(camera?.name ?? null);
+  const autoName = typedName === null && kind === "device" ? pickValue(device) : "";
+  const name = typedName ?? autoName;
+  const clash = taken.includes(name.trim().toLowerCase());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const uri = kind === "file" ? pickValue(file) : kind === "device" ? pickValue(device) : rtsp.trim();
@@ -240,16 +274,22 @@ function CameraForm({
             required
             maxLength={100}
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => setTypedName(e.target.value)}
             placeholder="e.g. Desk A"
-            aria-describedby={clash ? "cam-name-clash" : undefined}
+            aria-describedby={clash ? "cam-name-clash" : autoName ? "cam-name-auto" : undefined}
             className={INPUT}
           />
-          {clash && (
+          {clash ? (
             <p id="cam-name-clash" className="mt-1 flex items-center gap-1 text-xs text-ink-2">
               <AlertTriangle className="size-3.5 text-warning" aria-hidden />
               Another camera has this name.
             </p>
+          ) : (
+            autoName && (
+              <p id="cam-name-auto" className="mt-1 text-xs text-ink-2">
+                The camera&apos;s own name. Change it if you like.
+              </p>
+            )
           )}
         </div>
         <fieldset>
@@ -293,14 +333,16 @@ function CameraForm({
             <Picker
               id="cam-device"
               label="Camera"
-              options={devices ?? []}
+              options={cameraList ?? []}
               pick={device}
               onPick={setDevice}
               otherLabel="Another name (type it)…"
               placeholder="the camera's name, e.g. OBS Virtual Camera"
               help={
                 devices === null
-                  ? "Connect the worker to pick one of its cameras."
+                  ? remembered
+                    ? `No worker is connected. These are the cameras ${remembered.worker_id} last reported, on ${whenSeen(remembered.at)}; start it before starting the camera.`
+                    : "Start the worker on the computer the camera is plugged into, and its cameras appear here."
                   : devices.length === 0
                     ? "The worker's computer has no camera. Colab never has one; on the laptop, plug one in."
                     : `${count(devices.length, "camera")} on the worker's computer. For OBS, click Start Virtual Camera in OBS first.`

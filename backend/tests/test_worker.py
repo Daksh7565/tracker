@@ -98,7 +98,7 @@ def test_start_needs_a_worker(client, auth, camera):
 def test_status_shows_worker_and_session(client, auth, camera):
     assert client.get("/api/status", headers=auth).json() == {"worker": {"connected": False, "worker_id": None,
         "version": None, "device": None, "connected_at": None, "last_heartbeat_at": None, "fps": None,
-        "queue": None, "videos": [], "devices": []}, "session": None}  # fmt: skip
+        "queue": None, "videos": [], "devices": []}, "session": None, "last_devices": None}  # fmt: skip
     ws = connect(client)
     sid = running(client, auth, ws, camera["id"], ago(10))
     ws.send_json({"type": "heartbeat", "session_id": sid, "fps": 9.5, "queue": 0})
@@ -139,6 +139,23 @@ def test_worker_reports_its_cameras(client, auth):
     assert "devices" in send_nack(ws, {"type": "devices", "devices": ["x" * 201], "msg_id": None})
     close(ws)
     assert client.get("/api/status", headers=auth).json()["worker"]["devices"] == []
+
+
+def test_the_last_camera_list_is_kept_when_the_worker_leaves(client, auth):
+    def status():
+        return client.get("/api/status", headers=auth).json()
+
+    assert status()["last_devices"] is None  # no worker has reported any
+    ws = connect(client)
+    ws.send_json(hello() | {"devices": ["Integrated Webcam", "OBS Virtual Camera"]})
+    send_nack(ws, {"type": "nope", "msg_id": None})
+    assert status()["last_devices"] is None  # while a worker is connected, its own list is the one to use
+    close(ws)
+    kept = status()["last_devices"]
+    assert (kept["worker_id"], kept["devices"]) == ("test-worker", ["Integrated Webcam", "OBS Virtual Camera"])
+    ws = connect(client)  # a worker with no camera, like Colab, comes and goes
+    close(ws)
+    assert status()["last_devices"]["devices"] == ["Integrated Webcam", "OBS Virtual Camera"]
 
 
 def test_a_camera_on_the_worker_is_started_by_name(client, auth):

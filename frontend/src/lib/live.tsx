@@ -79,7 +79,7 @@ class LiveStore {
       }
       const m = JSON.parse(e.data);
       if (m.type === "status") {
-        const status: Status = { worker: m.worker, session: m.session };
+        const status: Status = { worker: m.worker, session: m.session, last_devices: m.last_devices ?? null };
         const sessionGone = !status.session || status.session.id !== this.snap.status?.session?.id;
         this.delay = 1000;
         this.set({ link: "open", status, ...(sessionGone ? { live: null } : {}) });

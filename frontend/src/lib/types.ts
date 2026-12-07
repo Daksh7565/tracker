@@ -86,7 +86,14 @@ export type Worker = {
   devices?: string[]; // cameras on the worker's computer, by name; missing from older backends
 };
 
-export type Status = { worker: Worker; session: Session | null };
+/** The cameras a worker last reported, which the backend keeps after it disconnects (until the backend restarts). */
+export type KnownCameras = { worker_id: string; devices: string[]; at: string };
+
+export type Status = {
+  worker: Worker;
+  session: Session | null;
+  last_devices?: KnownCameras | null; // only while no worker is connected; missing from older backends
+};
 
 // One person in the worker's live_state message (worker/service/runner.py).
 export type LivePerson = {

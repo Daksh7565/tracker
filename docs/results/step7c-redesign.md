@@ -154,3 +154,51 @@ Everything the tests made was removed afterwards:
 - the temporary admin and its password file.
 
 The database is back to Desk A, Person 1 and Person 2, with one login. OBS's settings were restored from the backup and checked byte for byte. Its test profile and scene were deleted. The dashboard was rebuilt with its normal settings.
+
+## Added after your review: the camera menu
+
+You asked for live cameras and their names to be filled in automatically. With no worker connected, the form showed only a box to type a camera's name in.
+
+**Decided** ("1 yes, 2A, 3A"):
+
+| # | Question | Decision |
+|---|---|---|
+| 1 | The worker connects while the form is open | **Yes:** the menu appears and its first camera (or video) is picked by itself. Before, it stayed on "Another name (type it)…" until the form was reopened |
+| 2 | Name | **A:** a new live camera takes the camera's own name, e.g. "OBS Virtual Camera", until a name is typed |
+| 3 | No worker connected | **A:** the backend remembers the last camera list and the form offers it, saying which worker reported it and when |
+
+**What changed**
+- **Backend.** The hub keeps the latest non-empty camera list a worker reported, with the worker's name and the time.
+  - **When it is sent.** Only while no worker is connected, as `last_devices` in `status`. While a worker is connected, its own list is used.
+  - **What doesn't replace it.** A worker with no camera, such as Colab.
+  - **Where it is kept.** In memory only, so a backend restart forgets it until a worker connects again. No database change.
+- **Dashboard, Cameras form.**
+  - **The menus follow the worker** while the form is open. A camera picked from the list and then gone from it stays as typed text, so what was picked is still what gets saved.
+  - **Name.** For a new live camera, it follows the chosen camera, with the note "The camera's own name. Change it if you like." Once you type a name, it stays. When editing a camera, its name is never changed.
+  - **With no worker:** "No worker is connected. These are the cameras laptop last reported, on Sat, Dec 5 at 15:39; start it before starting the camera."
+- **Dashboard, live link.** It now keeps `last_devices` from each status message. Before, it copied only the worker and the session. The new browser test found this.
+
+**Tests**
+- **Backend: 41 pass.** The new test checks three things:
+  - the list is kept after the worker leaves;
+  - it isn't sent while a worker is connected;
+  - a worker without cameras doesn't replace it.
+
+  The existing status test now also expects `last_devices`.
+- **New browser test `camera-list.spec.ts`: passed.** It ran against a freshly started test backend. It starts the laptop worker itself, then stops it. In order, it checks:
+  1. with no worker and no list, the form shows the typing box and says where cameras come from;
+  2. with the form still open, the worker connects; the first camera is picked and the Name fills in with it;
+  3. a typed name stays when the source is switched away and back;
+  4. once the worker is stopped, a new form offers the same cameras, says which worker reported them and when, and fills in the Name.
+
+  The laptop listed Iriun Webcam, Integrated Webcam and OBS Virtual Camera. Listing them didn't switch any on.
+- **Step 7 browser tests:** the full flow and the phone width test passed again.
+- **The OBS live camera test was not re-run.** Its form steps type the name first, which the new test covers ("a typed name stays").
+
+**Problems found and fixed**
+- **The live link dropped the remembered list.** See above.
+- **The new test couldn't start the worker through `cmd.exe`.** It refuses a path like `.venv\Scripts\python.exe`. The test now starts the program directly.
+
+**Cleanup:**
+- **Removed:** the test cameras, the test person seen only on them, the temporary admin and its password file. The database is back to Desk A, Person 1 and Person 2.
+- **Stopped:** no test worker or server is left running.

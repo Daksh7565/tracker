@@ -98,9 +98,18 @@ class WorkerOut(BaseModel):
     devices: list[str] = []  # cameras plugged into the worker's computer, by name
 
 
+class KnownCameras(BaseModel):
+    """The cameras a worker last reported, kept in memory after it disconnects (forgotten on restart)."""
+
+    worker_id: str
+    devices: list[str]
+    at: datetime  # when they were last known to be there
+
+
 class StatusOut(BaseModel):
     worker: WorkerOut
     session: SessionOut | None
+    last_devices: KnownCameras | None = None  # only while no worker is connected; else see worker.devices
 
 
 class Totals(BaseModel):
