@@ -410,3 +410,18 @@ def test_preview_fits_the_longer_side_and_never_enlarges():
     assert size(1920, 1080) == (360, 640)  # landscape: 640 wide, as before
     assert size(540, 960) == (640, 360)  # a phone held upright: 640 tall, not enlarged to 640 wide
     assert size(320, 240) == (240, 320)  # already small: kept
+
+
+def test_preview_leaves_out_people_out_of_sight():
+    from types import SimpleNamespace
+
+    from vision.tracking import kalman
+
+    def view(x, visible):
+        mean, _ = kalman.initiate(kalman.xyxy_to_cxcywh(np.array([x, 100, x + 80, 300], np.float32)))
+        track = SimpleNamespace(box=kalman.cxcywh_to_xyxy(mean), track_id=1)
+        return SimpleNamespace(track=track, status="person", state="working", visible=visible, person=None)
+
+    blank = np.zeros((480, 640, 3), np.uint8)
+    assert draw_preview(blank, [view(100, False)], 640).max() == 0  # a lost box: nothing drawn
+    assert draw_preview(blank, [view(100, True)], 640).max() > 0

@@ -1,12 +1,18 @@
 """ByteTrack: keeps the same ID on each person from frame to frame.
 
 Each frame (docs/ARCHITECTURE.md section 6):
+0. Double boxes on one person are dropped, keeping the most confident (dedupe.py).
 1. The Kalman filter predicts where every track is now.
 2. Hungarian matching pairs tracks with HIGH-confidence boxes by overlap (IoU).
 3. Tracks still unmatched get a second chance against LOW-confidence boxes (half-hidden people).
-4. Tentative tracks (seen once) try to match the leftover high boxes; confirmed after `confirm_hits`.
-5. Leftover high boxes start new tentative tracks. Confirmed tracks that found no box become LOST.
-6. Tracks lost for longer than `grace_seconds` are removed: that person is now away.
+   Confirmed tracks that found no box become LOST.
+4. A leftover high box whose body points sit where a track's were, lost less than `revive_seconds`
+   ago, takes that track back. This happens when the model switches one person's box between the
+   whole body and the upper body: the two boxes overlap too little for step 2, but the head,
+   shoulders and arms haven't moved (scripts/measure_duplicates.py, Open.md task 3).
+5. Tentative tracks (seen once) try to match the leftover high boxes; confirmed after `confirm_hits`.
+6. Leftover high boxes start new tentative tracks.
+7. Tracks lost for longer than `grace_seconds` are removed: that person is now away.
 
 Office-specific choice: a lost track's velocity is set to zero, so its box waits where the
 person was last seen (people get hidden at their desk; they don't keep gliding).
@@ -22,6 +28,7 @@ from scipy.optimize import linear_sum_assignment
 
 from ..models.yolo import Detections
 from . import kalman
+from .dedupe import drop_same_person, point_distance, same_person
 
 
 class TrackState(Enum):
@@ -40,6 +47,9 @@ class TrackerConfig:
     tentative_match_iou: float = 0.3
     confirm_hits: int = 2
     grace_seconds: float = 5.0
+    same_person_distance: float = 0.0  # step 0: body points closer than this x box height = one person; 0 = off
+    revive_distance: float = 0.0  # step 4: the same test between a new box and a lost track; 0 = off
+    revive_seconds: float = 1.0  # step 4: only for tracks lost at most this long ago
 
     @classmethod
     def from_dict(cls, d: dict) -> TrackerConfig:
@@ -88,6 +98,7 @@ class TrackerResult:
     new: list[Track]  # confirmed this frame (subset of tracks)
     refound: list[Track]  # came back from LOST this frame (subset of tracks)
     removed: list[Track]  # unseen longer than the grace period: dropped this frame
+    revived: list[Track] = field(default_factory=list)  # kept their ID by body points (step 4; subset of tracks)
 
 
 def iou_matrix(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -101,6 +112,26 @@ def iou_matrix(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     area_a = (a[:, 2] - a[:, 0]) * (a[:, 3] - a[:, 1])
     area_b = (b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1])
     return inter / (area_a[:, None] + area_b[None, :] - inter + 1e-9)
+
+
+def associate_points(
+    tracks: list[Track], dets: Detections, idx: np.ndarray, max_distance: float
+) -> tuple[list[tuple[int, int]], list[int]]:
+    """Hungarian matching on body-point distance (dedupe.point_distance) between each track's last
+    body points and the boxes dets[idx]. Returns (matches, unmatched positions in idx)."""
+    if not tracks or len(idx) == 0 or dets.keypoints is None:
+        return [], list(range(len(idx)))
+    cost = np.full((len(tracks), len(idx)), np.inf)
+    for r, tr in enumerate(tracks):
+        for c, i in enumerate(idx):
+            if (tr.keypoints is not None and tr.det_box is not None
+                    and same_person(tr.keypoints, dets.keypoints[i], tr.det_box, dets.boxes[i], max_distance)):
+                cost[r, c] = point_distance(tr.keypoints, dets.keypoints[i], tr.det_box, dets.boxes[i])[1]
+    ok = np.isfinite(cost)
+    rows, cols = linear_sum_assignment(np.where(ok, cost, 1e6))
+    matches = [(r, c) for r, c in zip(rows, cols) if ok[r, c]]
+    matched_c = {c for _, c in matches}
+    return matches, [j for j in range(len(idx)) if j not in matched_c]
 
 
 def associate(
@@ -144,6 +175,7 @@ class ByteTracker:
         """One processed frame: detections (frame pixels) at time t (seconds)."""
         cfg = self.cfg
         self._frames += 1
+        dets = drop_same_person(dets, cfg.same_person_distance)
         for tr in self.tracks:
             tr.predict()
 
@@ -169,8 +201,20 @@ class ByteTracker:
             tr.state = TrackState.LOST
             tr.mean[4:] = 0.0  # wait where last seen
 
-        # Pass 3: tentative tracks vs leftover high boxes.
+        revived: list[Track] = []
+        # Pass 3: recently lost tracks (including those lost just now) vs leftover high boxes, by body points.
         left_high = high_idx[u_high]
+        if cfg.revive_distance > 0:
+            lost = [tr for tr in confirmed
+                    if tr.state == TrackState.LOST and t - tr.last_seen <= cfg.revive_seconds]  # fmt: skip
+            m_pts, u_pts = associate_points(lost, dets, left_high, cfg.revive_distance)
+            for ti, di in m_pts:
+                lost[ti].update(dets, int(left_high[di]), t)
+                lost[ti].state = TrackState.TRACKED
+                revived.append(lost[ti])
+            left_high = left_high[u_pts]
+
+        # Pass 4: tentative tracks vs leftover high boxes.
         m3, u_tent, u_left = associate(tentative, dets.boxes[left_high], cfg.tentative_match_iou)
         new: list[Track] = []
         for ti, di in m3:
@@ -215,4 +259,5 @@ class ByteTracker:
             new=new,
             refound=refound,
             removed=removed,
+            revived=revived,
         )

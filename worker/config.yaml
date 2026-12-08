@@ -31,6 +31,11 @@ tracker:                  # ByteTrack; tuned in plan step 2
   tentative_match_iou: 0.3
   confirm_hits: 2         # a new person must be seen twice before getting an ID
   grace_seconds: 5        # unseen longer than this -> away
+  # Double boxes (Open.md task 3, measured with scripts/measure_duplicates.py, docs/results/task3-double-boxes.md).
+  # Distances are between matching body points, as a share of the smaller box's height.
+  same_person_distance: 0.1   # two boxes in one picture closer than this are one person: keep the surer one
+  revive_distance: 0.2        # a new box this close to a lost person's last body points takes their ID back
+  revive_seconds: 1           # ...if they were lost at most this long ago
 
 activity:
   window_seconds: 3       # rolling window for smoothing

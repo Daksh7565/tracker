@@ -28,6 +28,17 @@
   --color-phone: #f47230;
   --color-away: #c2c2c2;
 
+  /* Soft tints of the state colours, for backgrounds only (text stays ink). Added for task 4. */
+  --color-working-soft: #e3f7f1;
+  --color-idle-soft: #e7f0fc;
+  --color-phone-soft: #fdeee6;
+  --color-away-soft: #f0f1f3;
+
+  /* The Live page's dark "control room" around the preview. */
+  --color-room: #0a1122;
+  --color-room-2: #111b33;
+  --color-room-line: rgba(255, 255, 255, 0.09);
+
   --color-good: #0aac23;
   --color-good-text: #006c10;
   --color-critical: #dc3c3d;
@@ -43,6 +54,46 @@
     from { width: 0%; }
     to { width: 100%; }
   }
+
+  /* Motion (task 4). Always used through motion-safe:, so it is off for anyone who turned animations
+     off on their device. Durations stay short: things arrive, they don't perform. */
+  --animate-rise: rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  --animate-slide-in: slide-in 0.35s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  --animate-flash: flash 1.6s ease-out both;
+  --animate-grow-x: grow-x 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  --animate-draw: draw 0.9s ease-out both;
+  --animate-glow: glow 3.2s ease-in-out infinite;
+  --animate-scan: scan 2.2s linear infinite;
+
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes slide-in {
+    from { opacity: 0; transform: translateX(12px); }
+    to { opacity: 1; transform: none; }
+  }
+  /* A state change: the row lights up in the new state's colour and fades back. */
+  @keyframes flash {
+    from { opacity: 0.55; }
+    to { opacity: 0; }
+  }
+  @keyframes grow-x {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+  @keyframes draw {
+    from { stroke-dashoffset: 1; }
+    to { stroke-dashoffset: 0; }
+  }
+  @keyframes glow {
+    0%, 100% { box-shadow: 0 0 0 1px rgba(124, 104, 255, 0.35), 0 0 24px -4px rgba(91, 69, 224, 0.35); }
+    50% { box-shadow: 0 0 0 1px rgba(124, 104, 255, 0.6), 0 0 44px -4px rgba(91, 69, 224, 0.6); }
+  }
+  @keyframes scan {
+    from { transform: translateY(-100%); }
+    to { transform: translateY(100%); }
+  }
 }
 
 html {
@@ -57,7 +108,12 @@ html {
 }
 
 body {
-  background: var(--color-page);
+  /* Light, with colour: a faint violet and green wash at the top instead of flat grey (task 4). */
+  background:
+    radial-gradient(1100px 420px at 12% -120px, rgba(91, 69, 224, 0.09), transparent 70%),
+    radial-gradient(900px 380px at 100% -80px, rgba(0, 184, 148, 0.07), transparent 70%),
+    var(--color-page);
+  background-repeat: no-repeat;
   color: var(--color-ink);
   font-family: var(--font-sans);
 }

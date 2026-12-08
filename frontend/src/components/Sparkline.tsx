@@ -4,11 +4,13 @@ import { type KeyboardEvent, type MouseEvent, useState } from "react";
 
 import { fmtDay } from "@/lib/format";
 
-const W = 104;
+const WIDTH = 104;
 const H = 40;
 const PAD = 5;
 const LINE = "#a3aab6"; // the de-emphasis grey: the trend is context, the chosen day is the accent
 const BASE = "#e3e6eb"; // the zero line, quieter still
+// On a coloured tile (Overview's headline): the same roles in white.
+const DARK = { line: "rgba(255,255,255,0.6)", base: "rgba(255,255,255,0.22)", ring: "rgba(255,255,255,0.0)", cursor: "rgba(255,255,255,0.45)" };
 
 export type SparkPoint = { date: string; value: number | null }; // null: nothing tracked that day
 
@@ -23,13 +25,21 @@ export function Sparkline({
   accent,
   format,
   max,
+  tone = "light",
+  width = WIDTH,
 }: {
   points: SparkPoint[];
   label: string;
   accent: string;
   format: (v: number) => string;
   max?: number;
+  tone?: "light" | "dark";
+  width?: number;
 }) {
+  const W = width;
+  const line = tone === "dark" ? DARK.line : LINE;
+  const base = tone === "dark" ? DARK.base : BASE;
+  const ring = tone === "dark" ? "transparent" : "#fff";
   const [shown, setShown] = useState<number | null>(null);
   const last = points.length - 1;
   const known = points.map((p) => p.value).filter((v): v is number => v != null);
@@ -66,7 +76,7 @@ export function Sparkline({
   };
   const dot = (i: number, fill: string) => {
     const v = points[i].value;
-    return v == null ? null : <circle cx={x(i)} cy={y(v)} r="4" fill={fill} stroke="#fff" strokeWidth="2" />;
+    return v == null ? null : <circle cx={x(i)} cy={y(v)} r="4" fill={fill} stroke={ring} strokeWidth="2" />;
   };
   // A day with no neighbour to join draws no line, so it gets a small dot of its own.
   const alone = points.flatMap((p, i) =>
@@ -89,14 +99,28 @@ export function Sparkline({
         className="block overflow-visible rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
       >
         {/* The zero line: shows the whole period even when only some days have data. */}
-        <line x1={PAD} x2={W - PAD} y1={H - PAD} y2={H - PAD} stroke={BASE} strokeWidth="1" />
-        {shown != null && <line x1={x(shown)} x2={x(shown)} y1={1} y2={H - 1} stroke="#c2c2c2" strokeWidth="1" />}
-        <path d={d} fill="none" stroke={LINE} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+        <line x1={PAD} x2={W - PAD} y1={H - PAD} y2={H - PAD} stroke={base} strokeWidth="1" />
+        {shown != null && (
+          <line x1={x(shown)} x2={x(shown)} y1={1} y2={H - 1} stroke={tone === "dark" ? DARK.cursor : "#c2c2c2"} strokeWidth="1" />
+        )}
+        {/* Drawn in from left to right when it appears (pathLength 1 makes the dash the whole line). */}
+        <path
+          key={d}
+          d={d}
+          fill="none"
+          stroke={line}
+          strokeWidth="2"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          pathLength={1}
+          strokeDasharray="1"
+          className="motion-safe:animate-draw"
+        />
         {alone.map((i) => (
-          <circle key={i} cx={x(i)} cy={y(points[i].value as number)} r="2.5" fill={LINE} />
+          <circle key={i} cx={x(i)} cy={y(points[i].value as number)} r="2.5" fill={line} />
         ))}
         {dot(last, accent)}
-        {shown != null && shown !== last && dot(shown, "#5d6676")}
+        {shown != null && shown !== last && dot(shown, tone === "dark" ? "#ffffff" : "#5d6676")}
       </svg>
       {shown != null && (
         <div

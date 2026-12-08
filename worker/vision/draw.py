@@ -131,21 +131,21 @@ def draw_preview(frame: np.ndarray, views, width: int = 640) -> np.ndarray:
     """The dashboard's live preview: a small copy of the frame with a box and label per person.
 
     Its longer side is at most `width` px, so a phone held upright isn't enlarged. Drawn after shrinking,
-    so the labels stay readable. Ghosts are left out.
+    so the labels stay readable. Ghosts are left out, and so are people out of sight for a moment
+    (lost): their grey box looked like a second box on whoever stood nearby. The dashboard's
+    "In view" list still shows them, as "out of sight".
     """
     s = min(1.0, width / max(frame.shape[:2]))
     size = (round(frame.shape[1] * s), round(frame.shape[0] * s))
     img = cv2.resize(frame, size, interpolation=cv2.INTER_AREA) if s < 1 else frame.copy()
     for v in views:
-        if v.status == "ghost":
+        if v.status == "ghost" or not v.visible:
             continue
         x1, y1, x2, y2 = (v.track.box * s).astype(int)
-        colour = STATE_COLOURS.get(v.state, STATE_COLOURS[None]) if v.visible else (150, 150, 150)
-        cv2.rectangle(img, (x1, y1), (x2, y2), colour, 2 if v.status == "person" and v.visible else 1)
+        colour = STATE_COLOURS.get(v.state, STATE_COLOURS[None])
+        cv2.rectangle(img, (x1, y1), (x2, y2), colour, 2 if v.status == "person" else 1)
         text = f"{getattr(v, 'person', None) or f'ID {v.track.track_id}'} {v.state or '...'}"
-        if not v.visible:
-            text += " (lost)"
-        elif v.status == "pending":
+        if v.status == "pending":
             text += " ?"
         (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
         ty = max(y1, th + 8)

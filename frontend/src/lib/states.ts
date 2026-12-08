@@ -14,6 +14,15 @@ export const STATE_COLOR: Record<string, string> = {
   left: "#c2c2c2",
 };
 
+// Background tints of the same hues (globals.css --color-*-soft). Text on them stays ink.
+export const STATE_SOFT: Record<string, string> = {
+  working: "#e3f7f1",
+  phone: "#fdeee6",
+  idle: "#e7f0fc",
+  away: "#f0f1f3",
+  left: "#f0f1f3",
+};
+
 export const STATE_LABEL: Record<string, string> = {
   working: "Working",
   phone: "On phone",

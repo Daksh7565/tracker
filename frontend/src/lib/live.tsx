@@ -9,7 +9,46 @@ import { createContext, useContext, useEffect, useState, useSyncExternalStore } 
 
 import { WS_URL } from "./api";
 import { clearSession } from "./auth";
-import type { LiveState, Status } from "./types";
+import type { LivePerson, LiveState, Status } from "./types";
+
+/** One line of the Live page's activity feed, worked out here from successive live messages. */
+export type FeedEvent = {
+  id: number;
+  at: number; // ms
+  track: number;
+  who: string; // "Person 3", or "Track 7" before the face check decides
+  personId: string | null;
+  kind: "enter" | "state" | "named" | "hidden" | "back" | "leave";
+  state: string | null;
+};
+
+const FEED_MAX = 40;
+
+function who(p: LivePerson): string {
+  return p.label ?? `Track ${p.track}`;
+}
+
+/** What changed between two live messages, oldest first. */
+export function diffPeople(before: Map<number, LivePerson>, now: LivePerson[], at: number, nextId: () => number): FeedEvent[] {
+  const out: FeedEvent[] = [];
+  const ev = (p: LivePerson, kind: FeedEvent["kind"], state: string | null = p.state) =>
+    out.push({ id: nextId(), at, track: p.track, who: who(p), personId: p.person_id, kind, state });
+  const seen = new Set<number>();
+  for (const p of now) {
+    seen.add(p.track);
+    const old = before.get(p.track);
+    if (!old) {
+      ev(p, "enter");
+      continue;
+    }
+    if (!old.label && p.label) ev(p, "named");
+    if (p.state && p.state !== old.state) ev(p, "state");
+    if (old.visible && !p.visible) ev(p, "hidden");
+    else if (!old.visible && p.visible) ev(p, "back");
+  }
+  for (const [track, old] of before) if (!seen.has(track)) ev(old, "leave", null);
+  return out;
+}
 
 export type LiveSnapshot = {
   link: "connecting" | "open" | "closed";
@@ -23,6 +62,11 @@ const EMPTY: LiveSnapshot = { link: "connecting", status: null, live: null, live
 class LiveStore {
   snap: LiveSnapshot = EMPTY;
   frame: string | null = null;
+  feed: FeedEvent[] = []; // newest first
+  private feedSubs = new Set<() => void>();
+  private feedPeople = new Map<number, LivePerson>();
+  private feedSession: string | null = null;
+  private feedId = 0;
   private oldFrame: string | null = null;
   private subs = new Set<() => void>();
   private frameSubs = new Set<() => void>();
@@ -50,6 +94,25 @@ class LiveStore {
     this.subs.add(fn);
     return () => this.subs.delete(fn);
   };
+
+  subscribeFeed = (fn: () => void) => {
+    this.feedSubs.add(fn);
+    return () => this.feedSubs.delete(fn);
+  };
+
+  private updateFeed(live: LiveState) {
+    if (live.session_id !== this.feedSession) {
+      this.feedSession = live.session_id;
+      this.feedPeople = new Map();
+      this.feed = [];
+    }
+    const at = Date.parse(live.t) || Date.now();
+    const events = diffPeople(this.feedPeople, live.people, at, () => ++this.feedId);
+    this.feedPeople = new Map(live.people.map((p) => [p.track, p]));
+    if (events.length === 0) return;
+    this.feed = [...events.reverse(), ...this.feed].slice(0, FEED_MAX);
+    this.feedSubs.forEach((fn) => fn());
+  }
 
   subscribeFrame = (fn: () => void) => {
     this.frameSubs.add(fn);
@@ -107,8 +170,15 @@ class LiveStore {
         this.delay = 1000;
         this.set({ link: "open", status, ...(sessionGone ? { live: null } : {}) });
         if (sessionGone && this.frame) this.setFrame(null);
+        if (sessionGone && this.feed.length > 0) {
+          this.feed = [];
+          this.feedPeople = new Map();
+          this.feedSession = null;
+          this.feedSubs.forEach((fn) => fn());
+        }
       } else if (m.type === "live_state" && m.session_id === this.snap.status?.session?.id) {
         this.set({ live: m as LiveState, liveAt: Date.now() });
+        this.updateFeed(m as LiveState);
       }
     };
     ws.onclose = (e) => {
@@ -152,6 +222,18 @@ export function useLive(): LiveSnapshot {
     () => EMPTY,
   );
 }
+
+/** The running session's activity feed, newest first: who came into view, changed state, left. */
+export function useFeed(): FeedEvent[] {
+  const store = useStore();
+  return useSyncExternalStore(
+    store.subscribeFeed,
+    () => store.feed,
+    () => NO_EVENTS,
+  );
+}
+
+const NO_EVENTS: FeedEvent[] = [];
 
 /** The newest preview frame. Frames are asked for while the calling page is on screen, and not when
  *  the tab is hidden or the phone is locked. */

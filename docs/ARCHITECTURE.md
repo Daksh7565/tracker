@@ -171,11 +171,13 @@ There are two kinds of ID:
 
 **The tracker (ByteTrack) does this on every frame:**
 
-1. The Kalman filter predicts where every known track is now.
-2. Hungarian matching pairs those predictions with high-confidence boxes, by how much they overlap.
-3. Leftover tracks get a second chance against low-confidence boxes, which keeps half-hidden people tracked.
-4. Unmatched boxes start new tracks. Unmatched tracks are kept for the grace period before being dropped.
-5. On frames where a model is skipped, the Kalman prediction alone moves the boxes.
+1. Two boxes on one person (for example the whole body and the upper body) are reduced to one: boxes whose body points coincide are the same person. Added 2026-12-08 ([docs/results/task3-double-boxes.md](results/task3-double-boxes.md)).
+2. The Kalman filter predicts where every known track is now.
+3. Hungarian matching pairs those predictions with high-confidence boxes, by how much they overlap.
+4. Leftover tracks get a second chance against low-confidence boxes, which keeps half-hidden people tracked.
+5. A leftover box whose body points sit where a track's were, lost under a second ago, takes that track back. This catches one person's box switching between whole and upper body. Added 2026-12-08.
+6. Unmatched boxes start new tracks. Unmatched tracks are kept for the grace period before being dropped.
+7. On frames where a model is skipped, the Kalman prediction alone moves the boxes.
 
 **The face re-ID flow:**
 

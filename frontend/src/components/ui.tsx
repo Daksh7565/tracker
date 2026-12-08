@@ -4,7 +4,7 @@ import { AlertCircle, ArrowDownRight, ArrowUpRight, Loader2, type LucideIcon, Mi
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
 import { fmtDuration } from "@/lib/format";
-import { STATE_COLOR, STATE_LABEL, STATES } from "@/lib/states";
+import { STATE_COLOR, STATE_LABEL, STATE_SOFT, STATES } from "@/lib/states";
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
@@ -97,6 +97,25 @@ export function StateBadge({ state, since, className }: { state: string | null; 
       />
       <span>{state ? (STATE_LABEL[state] ?? state) : "Settling…"}</span>
       {since && <span className="text-ink-2 tabular">{since}</span>}
+    </span>
+  );
+}
+
+/** The state as a tinted chip: soft background in the state's hue, a dot, the name in ink. */
+export function StateChip({ state, since, className }: { state: string | null; since?: string; className?: string }) {
+  const color = state ? STATE_COLOR[state] : undefined;
+  return (
+    <span
+      className={cx("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap", className)}
+      style={{ background: state ? STATE_SOFT[state] : "#f1f3f6" }}
+    >
+      <span
+        aria-hidden
+        className="size-2 shrink-0 rounded-full"
+        style={color ? { background: color } : { boxShadow: "inset 0 0 0 1.5px #9c9c9c" }}
+      />
+      <span>{state ? (STATE_LABEL[state] ?? state) : "Settling…"}</span>
+      {since && <span className="font-normal text-ink-2 tabular">{since}</span>}
     </span>
   );
 }
